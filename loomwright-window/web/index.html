@@ -375,6 +375,9 @@ body.writer-focus.focus-hide-nav .app-header,body.writer-focus.focus-hide-nav .a
 body.writer-focus.focus-hide-toolbar .toolbar,body.writer-focus.focus-hide-toolbar .writer-command-bar{display:none!important}
 body.writer-focus.focus-hide-footer .writer-statusbar,body.writer-focus.focus-hide-footer #writer-statusbar{display:none!important}
 .unsaved-badge{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:12px;background:color-mix(in srgb,var(--danger) 18%,var(--card));color:var(--danger);font:600 .72rem -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+.unsaved-badge.save-failed{cursor:pointer;background:color-mix(in srgb,var(--danger) 30%,var(--card))}
+.unsaved-badge.save-busy{background:var(--card);color:var(--sub)}
+.unsaved-badge.save-ok{background:color-mix(in srgb,var(--accent) 22%,var(--card));color:var(--accent2)}
 .daily-goal-badge{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:12px;background:color-mix(in srgb,var(--accent) 15%,var(--card));color:var(--accent);font:600 .72rem -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-variant-numeric:tabular-nums}
 .daily-goal-badge.goal-achieved{background:color-mix(in srgb,#2e7d32 18%,var(--card));color:#2e7d32}
 [data-theme="dark"] .daily-goal-badge.goal-achieved{color:#81c784}
