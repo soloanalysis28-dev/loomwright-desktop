@@ -165,8 +165,12 @@ major/minor pair follows the earlier MSI version line; Apps & Features retains
 the full display version. Future releases increment the MSI build field, and
 the installer rejects genuine downgrades.
 
-To use Veritas, install Ollama and at least one model, then enable it under
-**Settings → Veritas**. Story memory is shared across the project; chapter
+To use Veritas, install Ollama (https://ollama.com/download) and at least
+one model, then enable it under **Settings → Veritas**. Ollama does not
+need to be running first: when Veritas checks the connection and Ollama
+is installed but stopped, Loomwright starts it itself and waits for it
+to come up. If Ollama is not installed, Veritas says so plainly and the
+rest of Loomwright works without it. Story memory is shared across the project; chapter
 memory stays scoped to its chapter. Explicitly linked chapters and saved memory
 are included as continuity references, while manuscript context inclusion and
 adding replies to the draft remain separate actions.
@@ -291,6 +295,9 @@ cut mid-save leaves either the old or the new complete file.
   on API calls, and caps request sizes, so web pages cannot drive it.
 - CI now runs the Rust test suite as well as the frontend tests and
   installer smoke tests.
+- Veritas starts Ollama itself when it is installed but not running,
+  showing "Starting Ollama…" while it comes up; a missing Ollama gets a
+  plain install message instead of a connection error.
 
 ### 1.6.0.9
 - Added Story Web rotation controls for 0°, 90°, 180°, and 270° layouts.
