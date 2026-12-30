@@ -88,9 +88,9 @@ Download the current Windows release from [**GitHub Releases**](https://github.c
 
 | Format | File | Recommended For |
 |---|---|---|
-| **EXE** | [`Loomwright-Setup-1.6.0.9.exe`](https://github.com/soloanalysis28-dev/loomwright-desktop/releases/download/v1.6.0.9/Loomwright-Setup-1.6.0.9.exe) | Standard Windows setup with desktop and Start-menu shortcuts |
-| **MSI** | [`Loomwright-Setup-1.6.0.9.msi`](https://github.com/soloanalysis28-dev/loomwright-desktop/releases/download/v1.6.0.9/Loomwright-Setup-1.6.0.9.msi) | Windows Installer, enterprise, and scripted deployments |
-| **Checksums** | [`checksums.txt`](https://github.com/soloanalysis28-dev/loomwright-desktop/releases/download/v1.6.0.9/checksums.txt) | Verify downloaded installer integrity |
+| **EXE** | [`Loomwright-Setup-1.6.1.exe`](https://github.com/soloanalysis28-dev/loomwright-desktop/releases/download/v1.6.1/Loomwright-Setup-1.6.1.exe) | Standard Windows setup with desktop and Start-menu shortcuts |
+| **MSI** | [`Loomwright-Setup-1.6.1.msi`](https://github.com/soloanalysis28-dev/loomwright-desktop/releases/download/v1.6.1/Loomwright-Setup-1.6.1.msi) | Windows Installer, enterprise, and scripted deployments |
+| **Checksums** | [`checksums.txt`](https://github.com/soloanalysis28-dev/loomwright-desktop/releases/download/v1.6.1/checksums.txt) | Verify downloaded installer integrity |
 
 Both installers are per-user packages and do not require administrator privileges. The EXE is the simplest choice for most Windows users; choose MSI for managed or scripted deployment.
 
@@ -137,7 +137,7 @@ You can build the application and both installers locally using PowerShell:
 
 ```powershell
 # Build the binary, .exe (NSIS), and .msi (WiX)
-.\tools\build-installers.ps1 -Version 1.6.0.9
+.\tools\build-installers.ps1 -Version 1.6.1
 ```
 
 Or step-by-step:
@@ -145,22 +145,24 @@ Or step-by-step:
 ```powershell
 # 1. Build application binary
 cd loomwright-window
-$env:LOOMWRIGHT_DISPLAY_VERSION = "1.6.0.9"
+$env:LOOMWRIGHT_DISPLAY_VERSION = "1.6.1"
 cargo build --release          # → target\release\loomwright.exe
 
 # 2. Build NSIS (.exe) installer
 cd ..\installer
-makensis /DVERSION=1.6.0.9 /DFILE_VERSION=1.6.0.9 loomwright.nsi # → Loomwright-Setup-1.6.0.9.exe
+makensis /DVERSION=1.6.1 /DFILE_VERSION=1.6.1.0 loomwright.nsi # → Loomwright-Setup-1.6.1.exe
 
 # 3. Build WiX (.msi) installer (requires WiX Toolset v3)
-candle "-dVersion=1.12.9000" "-dDisplayVersion=1.6.0.9" loomwright.wxs -out loomwright.wixobj
-light -sval loomwright.wixobj -out Loomwright-Setup-1.6.0.9.msi
+candle "-dVersion=1.12.10000" "-dDisplayVersion=1.6.1" loomwright.wxs -out loomwright.wixobj
+light -sval loomwright.wixobj -out Loomwright-Setup-1.6.1.msi
 ```
 
-The app and installer display version is `1.6.0.9`. Windows executable file
-metadata uses `1.6.0.9`; the MSI database uses `1.12.9000`, packing the final
-display-version component into its build field so it upgrades prior installs
-cleanly because Windows Installer accepts only three numeric fields. Its
+The app and installer display version is `1.6.1`. Windows executable file
+metadata uses `1.6.1.0` (three-part display versions pad the revision with
+0); the MSI database uses `1.12.10000`, packing the patch and revision into
+its build field (`patch × 10000 + revision × 1000`) so it upgrades prior
+installs cleanly — including 1.6.0.9 at `1.12.9000` — because Windows
+Installer accepts only three numeric fields. Its
 major/minor pair follows the earlier MSI version line; Apps & Features retains
 the full display version. Future releases increment the MSI build field, and
 the installer rejects genuine downgrades.
@@ -282,7 +284,7 @@ cut mid-save leaves either the old or the new complete file.
 
 ## Changelog
 
-### Unreleased
+### 1.6.1 (2026-12-30)
 - Bulletproof saving: atomic writes, automatic dated backups (newest ten
   kept), damaged library files are preserved and restored from backup with
   a visible warning instead of being overwritten, and save failures are

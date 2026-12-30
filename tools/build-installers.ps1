@@ -1,19 +1,19 @@
 # Build loomwright.exe and both installers (.exe and .msi)
 param(
-    [string]$Version = "1.6.0.7",
+    [string]$Version = "1.6.1",
     [switch]$SkipCargo
 )
 
 $ErrorActionPreference = 'Stop'
 $versionParts = $Version.Split('.')
-if (($versionParts.Count -ne 4 -and $versionParts.Count -ne 5 -and $versionParts.Count -ne 6) -or $versionParts.Where({ $_ -notmatch '^\d+$' }).Count -gt 0) {
-    throw "Version must contain four, five, or six numeric parts, for example 1.6.0.7 or 1.6.0.8.5.1."
+if (($versionParts.Count -lt 3 -or $versionParts.Count -gt 6) -or $versionParts.Where({ $_ -notmatch '^\d+$' }).Count -gt 0) {
+    throw "Version must contain three, four, five, or six numeric parts, for example 1.6.1 or 1.6.0.8.5.1."
 }
 
 $major = [int]$versionParts[0]
 $minor = [int]$versionParts[1]
 $patch = [int]$versionParts[2]
-$revision = [int]$versionParts[3]
+$revision = if ($versionParts.Count -ge 4) { [int]$versionParts[3] } else { 0 }
 $micro = if ($versionParts.Count -ge 5) { [int]$versionParts[4] } else { 0 }
 $submicro = if ($versionParts.Count -eq 6) { [int]$versionParts[5] } else { 0 }
 # Windows file metadata has four fields; MSI's three numeric fields require packing
