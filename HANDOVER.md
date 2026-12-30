@@ -2,10 +2,12 @@
 
 **Last refreshed:** 2026-12-30
 **Repository:** `https://github.com/soloanalysis28-dev/loomwright-desktop`
-**Released version:** 1.6.0.9 (2026-11-27) — EXE and MSI installers plus
-SHA-256 checksums are published on the GitHub release. The October notes
-about a broken MSI build are history: both installers build and pass
-install/uninstall smoke tests in CI.
+**Current version:** 1.6.1 (2026-12-30) — built and smoke-tested in CI as
+a workflow artifact; no public GitHub release published for it yet (Halo
+asked for the version bump, not a release). Last published release is
+1.6.0.9 (2026-11-27), EXE and MSI installers plus SHA-256 checksums. The
+October notes about a broken MSI build are history: both installers build
+and pass install/uninstall smoke tests in CI.
 
 ## What the app is
 
@@ -18,9 +20,13 @@ the loopback server on `127.0.0.1:47832`.
 
 ## Current state
 
-- `main` carries the released 1.6.0.9 code plus, once merged, the
-  data-safety pass from branch `fix/data-safety` (see "Unreleased" in the
-  README changelog). No version bump or release was made for that pass.
+- `main` carries 1.6.1: the data-safety pass, Veritas Ollama auto-start,
+  and the version bump from 1.6.0.9 (see "1.6.1" in the README changelog).
+  Display version 1.6.1, Windows file version 1.6.1.0, MSI database
+  version 1.12.10000 (patch × 10000 + revision × 1000, upgrading 1.6.0.9's
+  1.12.9000). Tag/workflow validation accepts three to six numeric parts,
+  so a future v1.6.1 tag works and older tags stay valid. No public
+  release or tag was published for 1.6.1.
 - Data-safety pass, in one place:
   - `shared.json` writes are atomic (temp file, fsync, rename), with dated
     backups in `%APPDATA%\Loomwright\backups\` (newest ten kept; taken on

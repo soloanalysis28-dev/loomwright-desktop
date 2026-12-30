@@ -5,7 +5,7 @@ fn main() {
     #[cfg(windows)]
     {
         let display_version = std::env::var("LOOMWRIGHT_DISPLAY_VERSION")
-            .unwrap_or_else(|_| "1.6.0.7".to_string());
+            .unwrap_or_else(|_| "1.6.1".to_string());
         let file_version = windows_file_version(&display_version);
         let mut resource = winres::WindowsResource::new();
         resource.set_icon("../installer/app.ico");
@@ -27,6 +27,14 @@ fn windows_file_version(display_version: &str) -> String {
         .map(|part| part.parse().expect("display version parts must be numeric"))
         .collect();
     match parts.as_slice() {
+        [major, minor, patch] => {
+            // Three-part display versions (e.g. 1.6.1) pad the Windows
+            // file-version revision with 0: 1.6.1.0.
+            if *major > 255 || *minor > 255 || *patch > u16::MAX as u32 {
+                panic!("display version cannot be represented as a Windows file version");
+            }
+            format!("{major}.{minor}.{patch}.0")
+        }
         [major, minor, patch, revision] => {
             if *major > 255 || *minor > 255 || *patch > u16::MAX as u32 || *revision > u16::MAX as u32 {
                 panic!("display version cannot be represented as a Windows file version");
@@ -52,6 +60,6 @@ fn windows_file_version(display_version: &str) -> String {
                 .expect("display version cannot be represented as a Windows file version");
             format!("{major}.{minor}.{patch}.{file_revision}")
         }
-        _ => panic!("display version must have four, five, or six numeric parts"),
+        _ => panic!("display version must have three, four, five, or six numeric parts"),
     }
 }
