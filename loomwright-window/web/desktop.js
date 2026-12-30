@@ -43,7 +43,7 @@
 
     text(
       document.getElementById('storage-note'),
-      'Projects are saved on this device. Two Loomwright windows share them through the app’s local service — nothing leaves this machine.',
+      'Projects are saved on this device, with automatic dated backups kept in the Loomwright data folder. Nothing leaves this machine.',
     );
 
     const shareRow = pane.querySelectorAll('.setting-row')[1];
@@ -51,7 +51,7 @@
       text(shareRow.querySelector('strong'), 'Project sharing');
       text(
         shareRow.querySelector('small'),
-        'Windows of Loomwright on this device share projects. There is no cloud account and no port to keep private.',
+        'Opening Loomwright again brings the open window to the front. There is no cloud account, and the app’s local service only answers to Loomwright itself.',
       );
       text(shareRow.querySelector('button'), 'This device');
     }

@@ -170,7 +170,7 @@ function indexedWrite(record){return new Promise((resolve,reject)=>{if(!offlineD
 function currentProjectRecord(){return {version:PROJECT_RECORD_VERSION,activeProjectId,appSettings,deletedProjectIds:[...deletedProjectIds],projects,savedAt:Date.now()}}
 function queueIndexedWrite(record){offlineWriteQueue=offlineWriteQueue.catch(()=>{}).then(()=>indexedWrite(record));return offlineWriteQueue}
 function flushOfflineSave(){clearTimeout(offlineSaveTimer);return offlineDb?queueIndexedWrite(currentProjectRecord()):Promise.resolve()}
-function persistProjectStore(){const record=currentProjectRecord(),hasIndexedDB=!!offlineDb,localRecord=hasIndexedDB?{...record,projects:projects.map(({id,name,createdAt,updatedAt})=>({id,name,createdAt,updatedAt}))}:record;try{localStorage.setItem(PROJECTS_STORAGE_KEY,JSON.stringify(localRecord));localStorage.setItem(ACTIVE_PROJECT_KEY,activeProjectId);localStorage.setItem(DELETED_PROJECTS_STORAGE_KEY,JSON.stringify([...deletedProjectIds]));if(!hasIndexedDB)localStorage.setItem('loomwright_state',JSON.stringify(state))}catch(e){if(hasIndexedDB)toast('Saved in offline storage; browser backup limit reached.');else{toast('Browser storage is full. Export a copy from Finalise.');return false}}if(offlineDb){clearTimeout(offlineSaveTimer);offlineSaveTimer=setTimeout(()=>queueIndexedWrite(record).catch(()=>toast('Offline save needs attention; export a copy from Finalise.')),180)}if(sharedSyncReady&&!sharedApplyingRecord)scheduleSharedSync();return true}
+function persistProjectStore(){const record=currentProjectRecord(),hasIndexedDB=!!offlineDb,localRecord=hasIndexedDB?{...record,projects:projects.map(({id,name,createdAt,updatedAt})=>({id,name,createdAt,updatedAt}))}:record;try{localStorage.setItem(PROJECTS_STORAGE_KEY,JSON.stringify(localRecord));localStorage.setItem(ACTIVE_PROJECT_KEY,activeProjectId);localStorage.setItem(DELETED_PROJECTS_STORAGE_KEY,JSON.stringify([...deletedProjectIds]));if(!hasIndexedDB)localStorage.setItem('loomwright_state',JSON.stringify(state))}catch(e){if(hasIndexedDB)toast('Saved in offline storage; browser backup limit reached.');else{setSaveStatus('failed','Browser storage is full. Export a copy from Finalise.');return false}}if(offlineDb){clearTimeout(offlineSaveTimer);offlineSaveTimer=setTimeout(()=>queueIndexedWrite(record).catch(()=>setSaveStatus('failed','Offline save needs attention; export a copy from Finalise.')),180)}if(sharedSyncReady&&!sharedApplyingRecord)scheduleSharedSync();return true}
 async function initializeOfflineStorage(){
   try{
     offlineDb=await openOfflineDatabase();let localRecord=null;
@@ -204,7 +204,50 @@ state.sections.forEach(s=>{if(s.text!==undefined&&!s.html){s.html=s.text.split(/
 function escapeHtml(value){return String(value??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;')}
 
 let dbRef=null,dbSaveTimer=null,introTimer=null;
-function setSyncStatus(msg,ok){const el=document.getElementById('sync-status');el.textContent=(ok?'● ':'○ ')+msg}
+function setSyncStatus(msg,ok){const el=document.getElementById('sync-status');if(el&&saveStatus!=='failed'){el.textContent=(ok?'● ':'○ ')+msg;delete el.dataset.saveOverride}}
+let saveStatus='saved',saveSavedFlashUntil=0,saveFlashTimer=null,saveFailureToastShown=false,backupWarningShown=false;
+function setSaveStatus(next,message){
+  const previous=saveStatus;saveStatus=next;
+  if(next==='failed'&&message&&!saveFailureToastShown){toast(message);saveFailureToastShown=true}
+  if(next==='saved'){saveFailureToastShown=false;if(previous!=='saved'){saveSavedFlashUntil=Date.now()+2500;clearTimeout(saveFlashTimer);saveFlashTimer=setTimeout(updateUnsavedIndicator,2600)}}
+  const pill=document.getElementById('sync-status');
+  if(pill){
+    if(next==='failed'){pill.textContent='○ Save failed · tap to retry';pill.dataset.saveOverride='1';pill.style.cursor='pointer';pill.title='Your last save did not reach disk. Tap to try again.'}
+    else if(pill.dataset.saveOverride){delete pill.dataset.saveOverride;pill.style.cursor='';pill.title='Where your work is saved';setSyncStatus(sharedSyncReady?'Shared · this workspace':'Offline · this device',sharedSyncReady)}
+  }
+  updateUnsavedIndicator();
+}
+async function retrySave(){
+  if(saveStatus!=='failed')return;
+  setSaveStatus('saving');
+  try{await flushOfflineSave()}catch(_){setSaveStatus('failed','Save failed. Export a copy from Finalise.');return}
+  await syncSharedProjects();
+  if(saveStatus==='saving')setSaveStatus('saved');
+}
+function bindSaveRetry(){
+  const indicator=document.getElementById('writer-unsaved-indicator');
+  if(indicator&&!indicator.dataset.retryBound){indicator.dataset.retryBound='1';indicator.addEventListener('click',retrySave)}
+  const pill=document.getElementById('sync-status');
+  if(pill&&!pill.dataset.retryBound){pill.dataset.retryBound='1';pill.addEventListener('click',retrySave)}
+}
+async function checkAppStatusWarning(){
+  try{
+    const response=await fetch(new URL('./api/app-status',import.meta.url),{cache:'no-store',headers:{'X-Loomwright':'1'}});
+    if(!response.ok)return;
+    const data=await response.json();
+    if(!data.warning)return;
+    const banner=document.createElement('div');
+    banner.setAttribute('role','alert');
+    banner.style.cssText='position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:1200;max-width:min(680px,92vw);display:flex;gap:12px;align-items:flex-start;padding:13px 16px;border-radius:12px;border:1px solid color-mix(in srgb,var(--danger) 55%,var(--line));background:color-mix(in srgb,var(--danger) 14%,var(--panel));color:var(--ink);font:500 .86rem/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;box-shadow:0 14px 38px rgba(0,0,0,.18)';
+    const text=document.createElement('span');text.textContent=data.warning;
+    const dismiss=document.createElement('button');
+    dismiss.type='button';dismiss.textContent='Dismiss';
+    dismiss.style.cssText='flex:none;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);padding:5px 10px;cursor:pointer;font:inherit';
+    dismiss.addEventListener('click',()=>banner.remove());
+    banner.append(text,dismiss);
+    document.body.appendChild(banner);
+  }catch(_){/* Browser preview has no desktop service; nothing to warn about. */}
+}
 let deferredInstallPrompt=null;
 function setOfflineAppStatus(message){const el=document.getElementById('offline-app-status');if(el)el.textContent=message}
 function renderAppVersion(){const el=document.getElementById('app-version-settings');if(el)el.textContent=`v${APP_VERSION}`}
@@ -215,10 +258,10 @@ function renderGitStatus(data){
   status.hidden=!running&&!hasError;if(button)button.disabled=running;if(progress){progress.hidden=!running;progress.classList.toggle('is-complete',false);progress.classList.toggle('is-error',hasError)}if(fill)fill.style.width=`${percent}%`;
 }
 async function readGitResponse(response){const type=response.headers.get('content-type')||'';if(!type.includes('application/json')){await response.text();throw new Error('Update service unavailable. Pull the latest app code and restart the local server.')}const data=await response.json();if(!response.ok)throw new Error(data.error||'Git update could not start.');return data}
-async function refreshGitStatus(){try{const response=await fetch(new URL('./api/git/status',import.meta.url),{cache:'no-store'});const data=await readGitResponse(response);renderGitStatus(data)}catch(error){renderGitStatus({error:error.message,silent:true})}}
+async function refreshGitStatus(){try{const response=await fetch(new URL('./api/git/status',import.meta.url),{cache:'no-store',headers:{'X-Loomwright':'1'}});const data=await readGitResponse(response);renderGitStatus(data)}catch(error){renderGitStatus({error:error.message,silent:true})}}
 async function runGitUpdate(){
   const button=document.getElementById('git-update-button');if(!button||button.disabled)return;button.disabled=true;renderGitStatus({operation:{running:true,step:'pull'}});
-  try{const response=await fetch(new URL('./api/git/sync',import.meta.url),{method:'POST',headers:{'Content-Type':'application/json'}});const data=await readGitResponse(response);renderGitStatus(data);setTimeout(refreshGitStatus,700)}catch(error){renderGitStatus({error:error.message});if(button)button.disabled=false}
+  try{const response=await fetch(new URL('./api/git/sync',import.meta.url),{method:'POST',headers:{'Content-Type':'application/json','X-Loomwright':'1'}});const data=await readGitResponse(response);renderGitStatus(data);setTimeout(refreshGitStatus,700)}catch(error){renderGitStatus({error:error.message});if(button)button.disabled=false}
 }
 function setupGitSync(){document.getElementById('git-update-button')?.addEventListener('click',runGitUpdate);refreshGitStatus();setInterval(refreshGitStatus,5000)}
 async function offlineCacheCount(){const names=(await caches.keys()).filter(name=>name.startsWith('loomwright-offline-'));let count=0;for(const name of names)count+=(await (await caches.open(name)).keys()).length;return count}
@@ -308,12 +351,12 @@ function writerHasFocus(){
 }
 async function requestSharedStore(method='GET',payload=null){
   const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),4000);
-  try{return await fetch(new URL('./api/sync',import.meta.url),{method,cache:'no-store',headers:payload?{'Content-Type':'application/json'}:undefined,body:payload?JSON.stringify(payload):undefined,signal:controller.signal})}
+  try{return await fetch(new URL('./api/sync',import.meta.url),{method,cache:'no-store',headers:payload?{'Content-Type':'application/json','X-Loomwright':'1'}:{'X-Loomwright':'1'},body:payload?JSON.stringify(payload):undefined,signal:controller.signal})}
   finally{clearTimeout(timeout)}
 }
 async function syncSharedProjects(){
   if(sharedSyncBusy||writerHasFocus())return;
-  sharedSyncBusy=true;
+  sharedSyncBusy=true;let attemptedPut=false;
   try{
     let response=await requestSharedStore(),snapshot;
     if(!response.ok)throw new Error('Shared store unavailable.');
@@ -323,16 +366,18 @@ async function syncSharedProjects(){
       if(!sameSharedProjects(local,merged))applySharedRecord(merged);
       const current=currentProjectRecord();
       if(snapshot.record&&sameSharedProjects(current,snapshot.record)){
-        sharedSyncReady=true;setSyncStatus('Shared · this workspace',true);return;
+        sharedSyncReady=true;setSyncStatus('Shared · this workspace',true);setSaveStatus('saved');return;
       }
+      attemptedPut=true;
       response=await requestSharedStore('PUT',{expectedRevision:snapshot.revision,record:current});
       snapshot=await response.json();
       if(response.status===409)continue;
-      if(!response.ok)throw new Error('Shared save failed.');
-      sharedSyncReady=true;setSyncStatus('Shared · this workspace',true);return;
+      if(!response.ok)throw new Error(snapshot.error||'Shared save failed.');
+      if(snapshot.backupWarning&&!backupWarningShown){backupWarningShown=true;toast(snapshot.backupWarning)}
+      sharedSyncReady=true;setSyncStatus('Shared · this workspace',true);setSaveStatus('saved');return;
     }
     throw new Error('Shared data changed repeatedly.');
-  }catch(error){setSyncStatus(sharedSyncReady?'Shared · reconnecting':'Local only · sync unavailable',false)}
+  }catch(error){setSyncStatus(sharedSyncReady?'Shared · reconnecting':'Local only · sync unavailable',false);if(attemptedPut||sharedSyncReady)setSaveStatus('failed',error.message||'Save failed. Export a copy from Finalise.')}
   finally{sharedSyncBusy=false}
 }
 function startSharedSync(){
@@ -340,6 +385,7 @@ function startSharedSync(){
   return syncSharedProjects();
 }
 function scheduleSharedSync(){
+  if(saveStatus!=='failed')setSaveStatus('saving');
   clearTimeout(sharedSyncTimer);
   sharedSyncTimer=setTimeout(syncSharedProjects,700);
 }
@@ -351,8 +397,13 @@ function save(){
 }
 async function saveWriter(){
   flushWriterSave();
+  setSaveStatus('saving');
   const persisted=save();clearTimeout(offlineSaveTimer);
-  try{if(offlineDb)await flushOfflineSave();else if(!persisted)return;toast('Saved on this device.')}catch(_){toast('Save failed. Export a copy from Finalise.')}
+  try{
+    if(offlineDb)await flushOfflineSave();else if(!persisted)return;
+    if(sharedSyncReady)await syncSharedProjects();
+    if(saveStatus!=='failed'){setSaveStatus('saved');toast('Saved on this device.')}
+  }catch(_){setSaveStatus('failed','Save failed. Export a copy from Finalise.')}
   updateUnsavedIndicator();
 }
 async function copyWriterSelection(){
@@ -407,7 +458,22 @@ function getEffectiveIndent() {
 function updateUnsavedIndicator() {
   const el = document.getElementById('writer-unsaved-indicator');
   if (!el) return;
-  if (!appSettings?.writing?.autosave && writerDirty) {
+  bindSaveRetry();
+  el.classList.remove('save-failed', 'save-busy', 'save-ok');
+  if (saveStatus === 'failed') {
+    el.textContent = '● Save failed — tap to retry';
+    el.classList.add('save-failed');
+    el.hidden = false;
+  } else if (saveStatus === 'saving') {
+    el.textContent = 'Saving…';
+    el.classList.add('save-busy');
+    el.hidden = false;
+  } else if (!appSettings?.writing?.autosave && writerDirty) {
+    el.textContent = '● Unsaved changes';
+    el.hidden = false;
+  } else if (Date.now() < saveSavedFlashUntil) {
+    el.textContent = 'Saved';
+    el.classList.add('save-ok');
     el.hidden = false;
   } else {
     el.hidden = true;
@@ -1721,7 +1787,7 @@ async function refreshVeritasStatus(){
   const settingsStatus=document.getElementById('veritas-settings-status'),select=document.getElementById('veritas-model-select');
   setVeritasStatus(settingsStatus,'Checking Ollama…');setVeritasChatStatus('Checking Ollama connection…');
   try{
-    const response=await fetch('/api/veritas/status',{cache:'no-store'}),data=await response.json();
+    const response=await fetch('/api/veritas/status',{cache:'no-store',headers:{'X-Loomwright':'1'}}),data=await response.json();
     if(!response.ok)throw new Error(data.error||`Ollama status request failed (${response.status}).`);
     veritasAvailableModels=Array.isArray(data.models)?data.models.filter(model=>model&&typeof model.name==='string'&&model.name.trim()).map(model=>({name:model.name,size:Number(model.size)||0,offline:model.offline===true})): [];
     if(!veritasAvailableModels.length){
@@ -2022,7 +2088,7 @@ function setupVeritas(){
       const selectedContext=contextCheckbox.checked?buildVeritasContext(activeView):'';
       const context=buildVeritasRequestContext(activeView,chapter,selectedContext,userPrompt);
       const prompt=buildVeritasPrompt(conversation);
-      const response=await fetch('/api/veritas/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model,prompt,context,view:activeView})});
+      const response=await fetch('/api/veritas/generate',{method:'POST',headers:{'Content-Type':'application/json','X-Loomwright':'1'},body:JSON.stringify({model,prompt,context,view:activeView})});
       const data=await response.json();
       if(!response.ok)throw new Error(data.error||`Veritas request failed (${response.status}).`);
       if(typeof data.response!=='string'||!data.response.trim())throw new Error('Ollama returned an empty response. Check the selected model and try again.');
@@ -2580,4 +2646,4 @@ setupGitSync();
 setupWriteDragDrop();
 initDragonFlight();
 window.addEventListener('beforeunload', () => { flushWriterSave(); });
-setupOfflineApp();initializeOfflineStorage().then(startSharedSync).finally(playIntro);
+setupOfflineApp();bindSaveRetry();checkAppStatusWarning();initializeOfflineStorage().then(startSharedSync).finally(playIntro);

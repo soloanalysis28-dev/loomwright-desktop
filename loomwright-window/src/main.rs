@@ -14,15 +14,44 @@ mod server;
 use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
-    event_loop::{ControlFlow, EventLoop},
+    event_loop::{ControlFlow, EventLoopBuilder},
     window::{Icon, WindowBuilder},
 };
 
 fn main() {
-    let server = match server::Server::start() {
+    // The event loop doubles as the focus channel: when a second launch
+    // asks the running instance to come forward, the loopback service
+    // sends a user event and the window is raised below.
+    let event_loop = EventLoopBuilder::<()>::with_user_event().build();
+    let focus_proxy = event_loop.create_proxy();
+    let focus = std::sync::Arc::new(move || {
+        let _ = focus_proxy.send_event(());
+    });
+
+    let server = match server::Server::start(focus) {
         Ok(server) => server,
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+            // Something already holds the local port. If it is Loomwright,
+            // ask it to show its window and exit quietly; a second
+            // double-click should never look like nothing happened.
+            #[cfg(windows)]
+            titlebar::allow_foreground();
+            if server::request_existing_instance_focus() {
+                return;
+            }
+            message_box(
+                "Loomwright could not start because another program is using its local port (47832).\n\n\
+                 If Loomwright is already open, close it and try again. Otherwise close the other program, or restart the computer, then open Loomwright again.",
+                &format!("{error}"),
+            );
+            return;
+        }
         Err(error) => {
-            eprintln!("Loomwright could not start its local service: {error}");
+            message_box(
+                "Loomwright could not start its local service, so it cannot open safely.\n\n\
+                 Your manuscripts have not been touched. Restart the computer and try again; if it keeps happening, export a copy of your work from Finalise once Loomwright opens.",
+                &format!("{error}"),
+            );
             return;
         }
     };
@@ -34,7 +63,6 @@ fn main() {
         format!("http://127.0.0.1:{}/index.html", server.port)
     };
 
-    let event_loop = EventLoop::new();
     let window = WindowBuilder::new()
         .with_title("Loomwright")
         .with_inner_size(LogicalSize::new(1320.0, 880.0))
@@ -97,10 +125,22 @@ fn main() {
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
-        if let Event::WindowEvent { event, .. } = event {
-            if matches!(event, WindowEvent::CloseRequested) {
+        match event {
+            Event::UserEvent(()) => {
+                // A second launch asked for this window.
+                window.set_visible(true);
+                window.set_minimized(false);
+                window.set_focus();
+                #[cfg(windows)]
+                titlebar::bring_to_front(hwnd);
+            }
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
                 *control_flow = ControlFlow::Exit;
             }
+            _ => {}
         }
         let _ = &webview;
     });
@@ -165,6 +205,29 @@ mod titlebar {
             } else {
                 SendMessageW(hwnd as HWND, WM_SETICON, ICON_SMALL as WPARAM, 0);
             }
+        }
+    }
+
+    /// Let the already-running Loomwright take the foreground when this
+    /// second launch asks it to show its window.
+    pub fn allow_foreground() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
+        unsafe {
+            AllowSetForegroundWindow(u32::MAX);
+        }
+    }
+
+    /// Restore (if minimised) and raise the window.
+    pub fn bring_to_front(hwnd: isize) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            BringWindowToTop, IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE,
+        };
+        unsafe {
+            if IsIconic(hwnd as HWND) != 0 {
+                ShowWindow(hwnd as HWND, SW_RESTORE);
+            }
+            BringWindowToTop(hwnd as HWND);
+            SetForegroundWindow(hwnd as HWND);
         }
     }
 
@@ -233,6 +296,32 @@ fn window_icon() -> Option<Icon> {
     let image = image::load_from_memory(bytes).ok()?.to_rgba8();
     let resized = image::imageops::resize(&image, 64, 64, image::imageops::FilterType::Lanczos3);
     Icon::from_rgba(resized.into_raw(), 64, 64).ok()
+}
+
+/// Show a plain blocking message. Used when Loomwright cannot start, so a
+/// double-click never fails silently.
+#[cfg(windows)]
+fn message_box(message: &str, detail: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+
+    let wide = |value: &str| -> Vec<u16> {
+        value.encode_utf16().chain(std::iter::once(0)).collect()
+    };
+    let body = wide(&format!("{message}\n\nDetails: {detail}"));
+    let title = wide("Loomwright");
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            body.as_ptr(),
+            title.as_ptr(),
+            MB_ICONERROR | MB_OK,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn message_box(message: &str, detail: &str) {
+    eprintln!("{message}\n{detail}");
 }
 
 /// Show a blocking error with an optional trip to the WebView2 download page.

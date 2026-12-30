@@ -1,131 +1,81 @@
-# Loomwright Desktop — AI Session Handover Document
+# Loomwright Desktop — Handover
 
-**Date:** October 30, 2026  
-**Repository:** `https://github.com/soloanalysis28-dev/loomwright-desktop.git`  
-**Target Version:** `1.6.0.0`  
-**Active Branch:** `main` (synchronized with `origin/main`, tag `v1.6.0` exists)
+**Last refreshed:** 2026-12-30
+**Repository:** `https://github.com/soloanalysis28-dev/loomwright-desktop`
+**Released version:** 1.6.0.9 (2026-11-27) — EXE and MSI installers plus
+SHA-256 checksums are published on the GitHub release. The October notes
+about a broken MSI build are history: both installers build and pass
+install/uninstall smoke tests in CI.
 
----
+## What the app is
 
-## 1. Executive Summary & Purpose
+A native Windows shell written in Rust (`tao` + `wry` + WebView2) hosting an
+embedded local-first writing desk (`loomwright-window/web/`). Projects,
+chapters, character recognition, story web, book designer, txt/html/md
+export, and Veritas, an Ollama-powered companion with chapter-level and
+project-wide continuity memory. No telemetry; the only network service is
+the loopback server on `127.0.0.1:47832`.
 
-Loomwright is a native Windows desktop shell written in Rust (`tao` + `wry` + WebView2) hosting an embedded web writing desk.
+## Current state
 
-This session addressed two core requests:
-1. **Clean-Slate First Run (v1.6.0.0):** Eliminate dummy/demo fiction projects (e.g., `"The Glass Orchard"` under ID `"p-demo"`) from new installations, bump the application and installer version to `1.6.0.0`, and ensure users always start with an empty library.
-2. **Installers (.exe & .msi) on GitHub:** Automate building and publishing Windows installers (`.exe` and `.msi`) so users can download and install the app directly from GitHub.
+- `main` carries the released 1.6.0.9 code plus, once merged, the
+  data-safety pass from branch `fix/data-safety` (see "Unreleased" in the
+  README changelog). No version bump or release was made for that pass.
+- Data-safety pass, in one place:
+  - `shared.json` writes are atomic (temp file, fsync, rename), with dated
+    backups in `%APPDATA%\Loomwright\backups\` (newest ten kept; taken on
+    the first save of a session and at most hourly after that).
+  - A damaged `shared.json` is moved aside as `shared.corrupt-<time>.json`,
+    the newest readable backup is restored, and a warning banner is shown
+    via `/api/app-status`. If the damaged file cannot be moved aside,
+    saving is refused rather than destroying it.
+  - Save failures return errors to the frontend, which shows
+    Saving… / Saved / Save failed with tap-to-retry.
+  - A second launch asks the running instance to raise its window
+    (`POST /api/focus`); a blocked start shows a message box.
+  - The loopback service validates Host/Origin, requires the
+    `X-Loomwright: 1` header on API calls, and caps request bodies
+    (64 MiB sync, 2 MiB Veritas, 64 KiB other API).
+- CI (`.github/workflows/release.yml`) runs on pushes to `main` and `v*`
+  tags: frontend tests (`node --test`), Rust tests (`cargo test`), both
+  installer builds, and NSIS + MSI install/uninstall smoke tests. A release
+  is published only for tags or manual dispatch — a plain `main` push
+  builds and smoke-tests but does not release.
 
----
+## Key files
 
-## 2. Completed Work: Clean-Slate & v1.6.0.0 Update
+| Path | Purpose |
+|---|---|
+| `loomwright-window/src/main.rs` | window, WebView2 host, caption theming, second-launch focus, start-up message boxes |
+| `loomwright-window/src/server.rs` | loopback service, atomic save + backups + corrupt-file recovery, request validation, unit tests |
+| `loomwright-window/src/veritas/mod.rs` | Veritas prompt guidance and Ollama calls |
+| `loomwright-window/web/app.js` | the writing desk (large single file; save-status UI lives near `setSaveStatus`) |
+| `loomwright-window/web/desktop.js` | desktop wording patches for Settings/About |
+| `installer/` | NSIS + WiX installer definitions |
+| `tools/build-installers.ps1` | local build of binary + both installers |
 
-All requirements for the clean-slate data model and version bump are **fully implemented, tested, committed, and pushed**:
+## Known limits / next steps
 
-### A. Data Sanitization & Runtime Guard (`loomwright-window/src/server.rs`)
-* **Fresh Install:** When `%APPDATA%\Loomwright\shared.json` does not exist on startup, the server writes an explicit empty snapshot (`revision: 0, record: null`) before binding the TCP listener. The web layer recognizes `null` and initializes an empty project library.
-* **Upgrade Guard:** Added `purge_demo_data(mut record: serde_json::Value)` to detect and strip any project containing the legacy demo sentinel ID (`"p-demo"`). If all remaining projects are demo data, it resets the record so the user begins with a clean slate.
-* **Revision Counter:** Persisted immediately on first launch to maintain stable optimistic concurrency on `/api/sync`.
+- Binaries are unsigned, so SmartScreen warns on first run. `tools/sign.ps1`
+  is ready for a real certificate; the Microsoft Store route used for
+  BabyCam would also work.
+- No licence is declared (all rights reserved), and there is no payment,
+  licence-key, or auto-update wiring yet.
+- Export is txt/html/md only; DOCX/EPUB export is the obvious finishing gap.
+- `app.js`/`index.html` are monoliths. Extract modules opportunistically
+  when touching an area; do not big-bang refactor.
+- Other programs running as the same Windows user can still reach the
+  loopback port. The header checks stop web pages, not local software.
+- Version numbers live in several places (Cargo.toml, `APP_VERSION` in
+  app.js, README links, workflow default tag). Bump them together when
+  releasing; the MSI packs the display version into its build field (see
+  README "Build").
 
-### B. Version Bump to `1.6.0.0`
-* `loomwright-window/web/app.js`: Updated `const APP_VERSION = '1.6.0.0';`.
-* `loomwright-window/Cargo.toml`: Updated package version to `1.6.0`.
-* `loomwright-window/build.rs`: Updated `FileVersion` and `ProductVersion` embedded Windows resource strings to `1.6.0.0`.
-* `installer/loomwright.nsi`: Default version defined as `1.6.0` with `VIProductVersion "1.6.0.0"`.
-* `installer/README.txt` & `README.md`: Updated getting-started copy to state that new installations start with an empty canvas.
+## Testing notes
 
-### C. Installer Cleanup Routine (`installer/loomwright.nsi`)
-* In `SecMain`, the installer deletes legacy `%APPDATA%\Loomwright\shared.json` and `%APPDATA%\Loomwright\shared.json.bak`.
-* User manuscripts stored in the WebView2 profile (`%LOCALAPPDATA%\Loomwright\WebView2`) are **strictly preserved**.
-
----
-
-## 3. Current State of Installers & GitHub Releases
-
-### What is Working:
-1. **Built Binary (`loomwright.exe` v1.6.0.0):**
-   * Successfully compiled via GitHub Actions MSVC runner.
-   * File version verified: `1.6.0.0`, Description: `Loomwright`.
-   * Size: ~7.08 MB.
-   * Extracted copy available locally at:  
-     `loomwright-window/target/release/loomwright.exe`.
-2. **NSIS Installer (`Loomwright-Setup-1.6.0.exe`):**
-   * Successfully generated by `makensis` (3.15 MB).
-   * Verified locally at:  
-     `installer/Loomwright-Setup-1.6.0.exe`.
-   * Uploaded and published to GitHub Release `v1.6.0`:  
-     `https://github.com/soloanalysis28-dev/loomwright-desktop/releases/download/v1.6.0/Loomwright-Setup-1.6.0.exe`.
-3. **Direct Portable Install Script (`installer/Install-Loomwright.ps1`):**
-   * Allows installing directly from a cloned repo or downloaded ZIP without needing compilers.
-4. **Local Multi-Installer Build Script (`tools/build-installers.ps1`):**
-   * Script to build Cargo binary, NSIS `.exe`, and WiX `.msi`.
-
-### What Caused the 404 Error:
-When the user clicked the download links in `README.md`, GitHub returned a `404 - This is not the web page you are looking for` because:
-* **`Loomwright-Setup-1.6.0.msi` does not yet exist on the GitHub Release.**
-* The WiX build step in `.github/workflows/release.yml` failed to output `Loomwright-Setup-1.6.0.msi` due to WiX toolset environment differences on the `windows-latest` GitHub runner image.
-* Before the first GitHub Actions workflow finished, the `.exe` URL was also temporarily 404.
-
----
-
-## 4. Key Files Created / Modified
-
-| File | Status | Description |
-|---|---|---|
-| `loomwright-window/src/server.rs` | Modified | Added empty seed on first run + `purge_demo_data()` |
-| `loomwright-window/web/app.js` | Modified | Set `APP_VERSION = '1.6.0.0'` |
-| `loomwright-window/Cargo.toml` | Modified | Version `1.6.0` |
-| `loomwright-window/build.rs` | Modified | Version `1.6.0.0` in PE resource header |
-| `installer/loomwright.nsi` | Modified | Version `1.6.0` + deletes legacy demo `shared.json` |
-| `installer/loomwright.wxs` | Created | WiX v3 installer definition for `.msi` packages |
-| `installer/Install-Loomwright.ps1` | Created | Portable PowerShell installer for repo/ZIP users |
-| `tools/build-installers.ps1` | Created | Local build script for `.exe` and `.msi` |
-| `tools/sign.ps1` | Modified | Updated target installer name to `1.6.0` |
-| `.github/workflows/release.yml` | Created | GitHub Actions pipeline for building and publishing installers |
-| `installer/Loomwright-Setup-1.6.0.exe` | Downloaded | Ready-to-use 3.15 MB installer in the local workspace |
-| `README.md` | Modified | Added download links and build instructions |
-
----
-
-## 5. Instructions for the Next AI / Developer
-
-To complete the setup and make both download links work cleanly:
-
-### Task A: Fix the `.msi` Build in GitHub Actions (`.github/workflows/release.yml`)
-The runner image on GitHub Actions (`windows-latest` / Windows Server 2025) has deprecated WiX v3 in favor of WiX v4+ via .NET global tools. 
-
-**Recommended fix:** Replace the WiX setup step in `.github/workflows/release.yml` with modern WiX v4:
-```yaml
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '8.x'
-
-      - name: Install WiX CLI
-        run: dotnet tool install --global wix
-
-      - name: Build WiX MSI Installer
-        shell: pwsh
-        run: |
-          cd installer
-          wix build loomwright.wxs -o Loomwright-Setup-1.6.0.msi
-```
-*Note:* If using WiX v4, convert `installer/loomwright.wxs` namespace to `<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">`.
-
-### Task B: Immediate Fallback Option for `.msi`
-If an `.msi` is not strictly required by an enterprise software deployment policy, update `README.md` to feature the working `Loomwright-Setup-1.6.0.exe` installer as the primary download, with the releases page URL:
-* `https://github.com/soloanalysis28-dev/loomwright-desktop/releases/latest`
-* Direct EXE: `https://github.com/soloanalysis28-dev/loomwright-desktop/releases/download/v1.6.0/Loomwright-Setup-1.6.0.exe`
-
-### Task C: (Optional) Commit `Loomwright-Setup-1.6.0.exe` to Repo
-The installer binary is already present locally at `installer/Loomwright-Setup-1.6.0.exe` (3.15 MB, well below GitHub's 50 MB limit). Committing this file directly to the repository under `installer/` guarantees that users who download the repo ZIP will always find the executable ready to run immediately.
-
----
-
-## 6. Environment & Tooling Notes
-
-* **Operating System:** Windows 10/11 x64
-* **Local Cargo Toolchain:** `stable-x86_64-pc-windows-gnu` (MinGW)
-* **GitHub Actions Runner:** `windows-latest` (`x86_64-pc-windows-msvc`)
-* **Git Remote:** `origin` points to `https://github.com/soloanalysis28-dev/loomwright-desktop.git`
-* **Local Installed Directory:** `%LOCALAPPDATA%\Programs\Loomwright`
-* **Local AppData Shared Store:** `%APPDATA%\Loomwright\shared.json`
+- Rust unit tests cover atomic write, backup rotation, corrupt-file
+  quarantine/restore, demo purge, request validation, and body caps.
+- Frontend tests cover chapter splitting and Veritas chat helpers only.
+- Real-machine checks still matter: second-launch focus, save-failed
+  retry, and importing a large structured document (tables) — CI cannot
+  prove those.

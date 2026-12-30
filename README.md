@@ -59,8 +59,11 @@ local service and the installer.
   exports go to `Documents\Loomwright`. The app has no telemetry. Veritas sends
   only your chat and any context you opt to include to Ollama; cloud models may
   process requests outside this device.
-- Two Loomwright windows on the same machine share projects through a small
-  loopback service (`/api/sync`).
+- Saves are atomic with automatic dated backups (the newest ten are kept),
+  and the writing view shows **Saving… / Saved / Save failed** so a save
+  that did not reach disk is never silent.
+- Opening Loomwright again brings the already-open window to the front
+  instead of starting a second copy.
 
 **Desktop integration**
 - Native window with the standard minimise / maximise / close controls, resizable
@@ -185,9 +188,11 @@ loomwright.exe  (single Rust process)
 │                 └── http://127.0.0.1:47832 → the interface
 ├── std::net     loopback service (threads, no async runtime)
 │     ├── GET  /…            embedded assets (HTML/CSS/JS/fonts/vendor)
-│     ├── GET  /api/app-status
+│     ├── GET  /api/app-status   version + any data warning
 │     ├── GET  /api/sync     shared project snapshot
-│     ├── PUT  /api/sync     revision-checked save
+│     ├── PUT  /api/sync     revision-checked, atomic save + dated backups
+│     ├── POST /api/focus    second launch raises the open window
+│     ├── /api/veritas/*     Ollama companion (status + generate)
 │     └── /api/git/*         desktop stub (updates ship via the installer)
 ├── DWM          caption colour, hidden title, transparent caption icon
 └── winres       icon + version metadata embedded in the executable
@@ -213,8 +218,9 @@ appears; the large icon remains for the taskbar.
 | What | Where |
 |---|---|
 | Projects, settings, characters | `%LOCALAPPDATA%\Loomwright\WebView2` (browser profile) |
-| Shared snapshot (two windows) | `%APPDATA%\Loomwright\shared.json` |
-| Exports and backups | `%USERPROFILE%\Documents\Loomwright` |
+| Shared snapshot | `%APPDATA%\Loomwright\shared.json` |
+| Automatic dated backups (newest 10) | `%APPDATA%\Loomwright\backups\` |
+| Exports | `%USERPROFILE%\Documents\Loomwright` |
 
 ### Fresh-install behaviour (v1.6.0+)
 
@@ -236,6 +242,19 @@ The app has no telemetry, no analytics and no remote API. The page's CSP is
 `connect-src 'self'`, and `'self'` is the loopback service bound to
 `127.0.0.1:47832`. Removing the network cable changes nothing.
 
+The loopback service only answers requests that look like Loomwright itself:
+a loopback `Host`, a loopback `Origin` when one is present, and a custom
+`X-Loomwright` header on API calls, which a web page in another origin
+cannot set. Request bodies are size-capped. Other programs running as the
+same Windows user can still reach the port — that is an operating-system
+limit, so treat the data folder like any other document folder.
+
+If `shared.json` is ever damaged, Loomwright does not overwrite it: the
+damaged file is moved aside with a timestamp (`shared.corrupt-….json`), the
+newest readable automatic backup is restored, and a warning banner explains
+what happened. Saving is atomic (write, flush, rename), so a crash or power
+cut mid-save leaves either the old or the new complete file.
+
 ## Known limitations
 
 - **The WebView2 runtime is required.** It ships with Windows 10/11, and if it is
@@ -247,16 +266,31 @@ The app has no telemetry, no analytics and no remote API. The page's CSP is
   needs a real code-signing certificate (EV for immediate reputation, OV builds
   reputation over downloads); `tools/sign.ps1` signs the executable and the
   installer with `signtool` and a timestamp.
-- **One window.** A single document window per process, by design. Multiple
-  windows would mean one WebView2 per window sharing a single environment, plus a
-  "New window" command; project sharing is already solved by the loopback service,
-  which is why two separate launches share data today.
+- **One window.** A single document window, by design. Launching Loomwright
+  again brings the open window to the front; if something else is holding
+  the local port, Loomwright says so instead of failing silently. Multiple
+  windows would mean one WebView2 per window sharing a single environment,
+  plus a "New window" command.
 - Settings → *Offline & storage* and *About* are rewritten for the desktop by
   `loomwright-window/web/desktop.js` (bundled files instead of "prepare offline",
   release link instead of the development Git sync card). The page's own wording
   is untouched; the desktop script adjusts it at runtime.
 
 ## Changelog
+
+### Unreleased
+- Bulletproof saving: atomic writes, automatic dated backups (newest ten
+  kept), damaged library files are preserved and restored from backup with
+  a visible warning instead of being overwritten, and save failures are
+  reported instead of swallowed.
+- The writing view shows Saving… / Saved / Save failed, with tap-to-retry
+  on failure.
+- Opening Loomwright again brings the open window to the front; a blocked
+  start shows a clear message instead of failing silently.
+- The local service now checks Host/Origin and requires a Loomwright header
+  on API calls, and caps request sizes, so web pages cannot drive it.
+- CI now runs the Rust test suite as well as the frontend tests and
+  installer smoke tests.
 
 ### 1.6.0.9
 - Added Story Web rotation controls for 0°, 90°, 180°, and 270° layouts.
