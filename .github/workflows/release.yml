@@ -64,6 +64,10 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
+      - name: Test Rust code
+        working-directory: loomwright-window
+        run: cargo test --target x86_64-pc-windows-msvc
+
       - name: Setup NSIS
         uses: nsis-dev/setup-nsis@v1
         with:
