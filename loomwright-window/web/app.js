@@ -1786,6 +1786,8 @@ function selectModelsUnavailable(){return document.getElementById('veritas-model
 async function refreshVeritasStatus(){
   const settingsStatus=document.getElementById('veritas-settings-status'),select=document.getElementById('veritas-model-select');
   setVeritasStatus(settingsStatus,'Checking Ollama…');setVeritasChatStatus('Checking Ollama connection…');
+  // If the check takes a while, Loomwright is starting Ollama itself.
+  const startingTimer=setTimeout(()=>{setVeritasStatus(settingsStatus,'Starting Ollama…');setVeritasChatStatus('Starting Ollama…')},1500);
   try{
     const response=await fetch('/api/veritas/status',{cache:'no-store',headers:{'X-Loomwright':'1'}}),data=await response.json();
     if(!response.ok)throw new Error(data.error||`Ollama status request failed (${response.status}).`);
@@ -1806,6 +1808,8 @@ async function refreshVeritasStatus(){
     const message=error?.message||'Could not check the Ollama connection.';
     select.replaceChildren(new Option('Ollama unavailable',''));select.disabled=true;
     setVeritasStatus(settingsStatus,message,'error');setVeritasChatStatus(message,'error');
+  }finally{
+    clearTimeout(startingTimer);
   }
 }
 function appendVeritasMessage(role,text,messages){

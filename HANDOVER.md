@@ -36,6 +36,12 @@ the loopback server on `127.0.0.1:47832`.
   - The loopback service validates Host/Origin, requires the
     `X-Loomwright: 1` header on API calls, and caps request bodies
     (64 MiB sync, 2 MiB Veritas, 64 KiB other API).
+- Veritas auto-starts Ollama: on a connection failure the status/generate
+  path looks for `ollama.exe` in `%LOCALAPPDATA%\Programs\Ollama` then
+  PATH, spawns `ollama serve` detached with no console window (left
+  running on exit), polls up to 15 s, and retries once. A 30 s cooldown
+  prevents spawn pile-ups. Not-installed and did-not-come-up cases show
+  plain messages. Logic in `src/veritas/autostart.rs`, unit-tested.
 - CI (`.github/workflows/release.yml`) runs on pushes to `main` and `v*`
   tags: frontend tests (`node --test`), Rust tests (`cargo test`), both
   installer builds, and NSIS + MSI install/uninstall smoke tests. A release
@@ -49,6 +55,7 @@ the loopback server on `127.0.0.1:47832`.
 | `loomwright-window/src/main.rs` | window, WebView2 host, caption theming, second-launch focus, start-up message boxes |
 | `loomwright-window/src/server.rs` | loopback service, atomic save + backups + corrupt-file recovery, request validation, unit tests |
 | `loomwright-window/src/veritas/mod.rs` | Veritas prompt guidance and Ollama calls |
+| `loomwright-window/src/veritas/autostart.rs` | locate + spawn Ollama when installed but not running |
 | `loomwright-window/web/app.js` | the writing desk (large single file; save-status UI lives near `setSaveStatus`) |
 | `loomwright-window/web/desktop.js` | desktop wording patches for Settings/About |
 | `installer/` | NSIS + WiX installer definitions |

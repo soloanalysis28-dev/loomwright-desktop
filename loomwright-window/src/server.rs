@@ -761,6 +761,58 @@ struct VeritasModel {
     offline: bool,
 }
 
+fn list_ollama_models(
+    runtime: &tokio::runtime::Runtime,
+) -> Result<Vec<ollama_rs::models::LocalModel>, String> {
+    runtime
+        .block_on(Ollama::default().list_local_models())
+        .map_err(|error| ollama_error_detail(&error))
+}
+
+/// Ollama is not answering. Start it if it is installed, wait for it to
+/// come up, and retry once. Every failure path is a plain message: no
+/// silent failure, no raw error dump.
+fn recover_ollama(
+    runtime: &tokio::runtime::Runtime,
+) -> Result<Vec<ollama_rs::models::LocalModel>, String> {
+    use crate::veritas::autostart::{attempt_start, StartAttempt};
+    let wait = match attempt_start() {
+        StartAttempt::NotInstalled => {
+            return Err(
+                "Veritas needs Ollama, which is not installed on this computer yet. \
+                 Install it once from https://ollama.com/download, add a model, then \
+                 refresh Veritas status. The rest of Loomwright works without it."
+                    .to_string(),
+            );
+        }
+        StartAttempt::SpawnFailed => {
+            return Err(
+                "Loomwright found Ollama but could not start it. Open Ollama once \
+                 yourself, then refresh Veritas status."
+                    .to_string(),
+            );
+        }
+        StartAttempt::Spawned => Duration::from_secs(15),
+        // A start attempt is already in flight; give it a shorter grace
+        // period instead of spawning another copy.
+        StartAttempt::CoolingDown => Duration::from_secs(5),
+    };
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        std::thread::sleep(Duration::from_millis(500));
+        if let Ok(models) = list_ollama_models(runtime) {
+            return Ok(models);
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(
+                "Loomwright tried to start Ollama, but it did not come up. Open \
+                 Ollama once yourself, then refresh Veritas status."
+                    .to_string(),
+            );
+        }
+    }
+}
+
 fn veritas_models() -> Result<Vec<VeritasModel>, String> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -772,11 +824,19 @@ fn veritas_models() -> Result<Vec<VeritasModel>, String> {
 fn veritas_models_with_runtime(
     runtime: &tokio::runtime::Runtime,
 ) -> Result<Vec<VeritasModel>, String> {
-    let models = runtime
-        .block_on(Ollama::default().list_local_models())
-        .map_err(|error| {
-            format!("Could not connect to Ollama at http://127.0.0.1:11434. Start Ollama and try again. Details: {}", ollama_error_detail(&error))
-        })?;
+    let models = match list_ollama_models(runtime) {
+        Ok(models) => models,
+        Err(detail) if crate::veritas::autostart::is_connection_failure(&detail) => {
+            // Nothing is listening: Ollama is installed but not running,
+            // or not installed at all. Try to start it ourselves.
+            recover_ollama(runtime)?
+        }
+        Err(detail) => {
+            return Err(format!(
+                "Ollama is running but could not list its models. Details: {detail}"
+            ));
+        }
+    };
     Ok(models
         .into_iter()
         .map(|model| {
@@ -831,7 +891,7 @@ fn generate_veritas_response(body: &[u8]) -> Result<String, (String, String)> {
             let message = if detail.to_lowercase().contains("credits") || detail.to_lowercase().contains("subscribe") {
                 format!("Ollama Cloud requires usage credits or a subscription to use “{model}”. You can add credits at https://ollama.com/plans or install a local model. Details: {detail}")
             } else {
-                format!("Ollama could not generate a response using “{model}”. Check that Ollama is running and the model is available. Details: {detail}")
+                format!("Ollama could not finish that reply using “{model}”. If Ollama stopped, refresh Veritas status and Loomwright will try to start it again. Details: {detail}")
             };
             ("502 Bad Gateway".into(), message)
         })
