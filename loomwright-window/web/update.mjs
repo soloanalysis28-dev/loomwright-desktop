@@ -66,6 +66,30 @@ export function checksumFor(text, fileName) {
   return '';
 }
 
+// One primary action per update state, in Halo's sequence: check first,
+// then download appears, then cancel while downloading, then restart once
+// downloaded and verified. Buttons outside the current state are not
+// rendered at all (hidden), never just greyed out in the same space.
+export function updateActionsForPhase(phase) {
+  switch (phase) {
+    case 'checking':
+    case 'verifying':
+      return { check: false, download: false, cancel: false, install: false, checkLabel: 'Check for updates' };
+    case 'available':
+      return { check: false, download: true, cancel: false, install: false, checkLabel: 'Check for updates' };
+    case 'downloading':
+      return { check: false, download: false, cancel: true, install: false, checkLabel: 'Check for updates' };
+    case 'ready':
+      return { check: false, download: false, cancel: false, install: true, checkLabel: 'Check for updates' };
+    case 'up-to-date':
+      return { check: true, download: false, cancel: false, install: false, checkLabel: 'Check again' };
+    case 'error':
+      return { check: true, download: false, cancel: false, install: false, checkLabel: 'Try again' };
+    default: // idle / unknown
+      return { check: true, download: false, cancel: false, install: false, checkLabel: 'Check for updates' };
+  }
+}
+
 export function formatBytes(bytes) {
   const value = Number(bytes) || 0;
   if (value < 1024) return `${value} B`;

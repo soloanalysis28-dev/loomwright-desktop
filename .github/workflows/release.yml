@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release tag (for example v1.6.2)'
+        description: 'Release tag (for example v1.6.3)'
         required: false
-        default: 'v1.6.2'
+        default: 'v1.6.3'
 
 permissions:
   contents: write
@@ -44,12 +44,12 @@ jobs:
           } elseif ($env:GITHUB_REF -like 'refs/tags/*') {
             $tag = $env:GITHUB_REF_NAME
           } else {
-            $tag = 'v1.6.2'
+            $tag = 'v1.6.3'
           }
 
           $version = $tag -replace '^v', ''
           if ($version -notmatch '^\d+\.\d+\.\d+(\.\d+){0,3}$') {
-            throw "Release tag must contain three, four, five, or six numeric version parts, for example v1.6.2."
+            throw "Release tag must contain three, four, five, or six numeric version parts, for example v1.6.3."
           }
 
           $parts = $version.Split('.')
@@ -200,6 +200,8 @@ jobs:
             - **SHA-256 checksums:** [checksums.txt](https://github.com/${{ github.repository }}/releases/download/${{ steps.release-version.outputs.tag }}/checksums.txt)
 
             ### Highlights
+            - **Home is instant again:** clicking Home no longer re-scans the whole manuscript before appearing; character recognition is cached, heavy view work runs after the transition starts, and modest hardware gets automatic lite effects.
+            - **Update buttons in sequence:** Check for updates, then Download update appears, then Cancel download while it streams, then Restart to update once verified — one action at a time.
             - **In-app streaming updates:** Loomwright checks for a newer version, downloads it in the background with progress, verifies the checksum, then offers Restart to update. The GitHub page is now just a fallback. (Builds before 1.6.2 cannot stream yet — this one manual download switches it on.)
             - **Console-quality motion:** sequential view transitions, a sliding nav indicator, staggered lists, springy panels and dialogs, and one consistent icon set. Reduced-motion settings are respected.
             - **Bulletproof saving:** atomic writes, automatic dated backups, damaged-library recovery with a clear warning, and a Saving / Saved / Save failed indicator.

@@ -6,15 +6,15 @@ import { WRITING_DEFAULTS, BUNDLED_FONTS, normalizeWritingSettings } from './wri
 import { smartenInput } from './smart-typography.mjs';
 import { recognizeCharacters, getCharacterRecognitionConfig, SENSITIVITY_THRESHOLDS } from './character-recognition.mjs';
 import { splitDocumentHtml } from './chapter-splitting.mjs';
-import { formatBytes } from './update.mjs';
-import { closeWithMotion, directionFor, icon, initNavIndicator, prefersReducedMotion, staggerChildren, switchViewWithMotion } from './motion.mjs';
+import { formatBytes, updateActionsForPhase } from './update.mjs';
+import { closeWithMotion, directionFor, icon, initNavIndicator, monitorTransitionFrames, prefersReducedMotion, restoreLiteMotionPreference, staggerChildren, switchViewWithMotion } from './motion.mjs';
 import { attachVeritasReferenceSections, buildVeritasPrompt, buildVeritasStoryGraph, cleanVeritasResponse, findPromptReferencedChapters, getVeritasViewConversation, normalizeVeritasConversation, serializeVeritasViewContext, VERITAS_MAX_LINKED_CHAPTERS } from './veritas-chat.mjs';
 const mammoth=window.mammoth;
 window.pdfjsLib=pdfjsLib;
 pdfjsLib.GlobalWorkerOptions.workerSrc=new URL('./vendor/pdfjs/build/pdf.worker.min.mjs',import.meta.url).href;
 const PDF_CMAP_URL=new URL('./vendor/pdfjs/cmaps/',import.meta.url).href;
 const PDF_STANDARD_FONT_URL=new URL('./vendor/pdfjs/standard_fonts/',import.meta.url).href;
-const APP_VERSION='1.6.2';
+const APP_VERSION='1.6.3';
 const VERITAS_EDITION=new URLSearchParams(window.location.search).get('edition')==='veritas';
 const VERITAS_EDITION_KEY='loomwright_veritas_edition_v1';
 if(VERITAS_EDITION)document.documentElement.classList.add('veritas-edition');
@@ -275,10 +275,11 @@ function renderUpdateStatus(data){
   status.classList.toggle('is-error',phase==='error');
   status.classList.toggle('is-running',busy);
   if(badge)badge.textContent=phase==='available'||phase==='ready'?'Update ready':'In-app';
-  if(check){check.disabled=busy;check.hidden=phase==='available'||phase==='ready'}
-  if(download)download.hidden=phase!=='available';
-  if(cancel)cancel.hidden=phase!=='downloading';
-  if(install)install.hidden=phase!=='ready';
+  const actions=updateActionsForPhase(phase);
+  if(check){check.hidden=!actions.check;check.disabled=false;check.textContent=actions.checkLabel}
+  if(download)download.hidden=!actions.download;
+  if(cancel)cancel.hidden=!actions.cancel;
+  if(install)install.hidden=!actions.install;
   if(progress){progress.hidden=!['downloading','verifying'].includes(phase);progress.classList.toggle('is-error',phase==='error')}
   if(fill)fill.style.width=`${phase==='verifying'?100:Math.round(data.percent||0)}%`;
   document.querySelector('.tab[data-view="settings"]')?.classList.toggle('has-update',['available','ready'].includes(phase));
@@ -935,8 +936,23 @@ function switchView(name){
   flushWriterSave();
   const current=document.querySelector('.view.active');
   const from=current?.id?.replace('view-','');
+  // Click feedback is immediate: tab + sliding indicator move now, not
+  // after the exit animation and the next view's render finish.
+  document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('active',b.dataset.view===name));
+  requestAnimationFrame(()=>updateNavIndicator());
+  monitorTransitionFrames();
   if(!current||from===name||prefersReducedMotion()){applyView(name);return}
   switchViewWithMotion({fromEl:current,toEl:document.getElementById('view-'+name),direction:directionFor(from,name),apply:()=>applyView(name)});
+}
+// Heavy view renders (home character scan, metrics, story web) run after
+// the enter transition has started, in idle time, so a click never waits
+// on manuscript-sized work. A token drops renders for views already left.
+let deferredRenderToken=0;
+function deferViewRender(name,render){
+  const token=++deferredRenderToken;
+  const run=()=>{if(token===deferredRenderToken)try{render()}catch(err){console.error(`Error opening view "${name}":`,err)}};
+  if(window.requestIdleCallback)requestIdleCallback(run,{timeout:250});
+  else setTimeout(run,30);
 }
 function applyView(name){
   if(['write','metrics','characters','web'].includes(name))veritasContextView=name;
@@ -946,7 +962,8 @@ function applyView(name){
   document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id==='view-'+name));
   applyTheme();
   renderFeatureGuide(name);
-  try {
+  window.scrollTo({top:0,behavior:'instant'});
+  deferViewRender(name,()=>{
     if(name==='home')renderHome();
     if(name==='projects')renderProjects();
     if(name==='write')showWriteLibrary();
@@ -955,11 +972,9 @@ function applyView(name){
     if(name==='web'){webViewport.initialized=false;renderWeb()}
     if(name==='finalise')renderFinalise();
     if(['write','metrics','characters','web'].includes(name)&&appSettings.veritasEnabled&&appSettings.veritasSidebarOpen)renderVeritasConversation();
-  } catch (err) {
-    console.error(`Error opening view "${name}":`, err);
-  }
-  window.scrollTo({top:0,behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+  });
 }
+restoreLiteMotionPreference();
 updateNavIndicator=initNavIndicator(document.querySelector('.app-nav'));
 document.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>switchView(t.dataset.view)));
 document.querySelectorAll('[data-open-view]').forEach(b=>b.addEventListener('click',()=>switchView(b.dataset.openView)));
@@ -969,7 +984,7 @@ function renderHome(){
   document.getElementById('home-empty-state').hidden=hasProject;
   ['.resume-panel','.dashboard-stats','.home-project-section-heading','.home-bento-grid','.home-secondary-grid'].forEach(selector=>{const element=document.querySelector(`#view-home ${selector}`);if(element)element.hidden=!hasProject});
   if(!hasProject){document.getElementById('home-word-count').textContent='0';document.getElementById('home-section-count').textContent='0';document.getElementById('home-character-count').textContent='0';document.getElementById('totalstats').textContent='0 words';return}
-  const words=totalWords(),sections=state.sections.length,characters=totalCharacters();
+  const words=totalWords(),sections=state.sections.length,detectedAll=detectCharacters(),characters=detectedAll.length;
   document.getElementById('home-word-count').textContent=words.toLocaleString();document.getElementById('home-section-count').textContent=sections.toLocaleString();document.getElementById('home-character-count').textContent=characters.toLocaleString();
   const done=Object.values(state.finaliseChecklist).filter(Boolean).length,total=FINALISE_ITEMS.length,pct=Math.round(done/total*100);
   document.getElementById('home-finalise-progress').style.width=pct+'%';document.getElementById('home-finalise-label').textContent=`${done} of ${total} ready`;
@@ -981,7 +996,7 @@ function renderHome(){
   document.getElementById('home-resume-edited').textContent=project?.updatedAt?`Edited ${formatProjectDate(project.updatedAt)}`:'Ready when you are';
   document.getElementById('home-resume-excerpt').textContent=excerpt?`“${excerpt.slice(0,180)}${excerpt.length>180?'…':''}”`:activeSection?'Pick up where you left off and continue shaping the thread that connects it all.':'Add a chapter or import your own manuscript whenever you are ready.';
   if(resume){const label=resume.querySelector('#home-continue-label');if(label)label.textContent=activeSection?'Continue writing':'Open writing desk';resume.onclick=()=>{switchView('write');if(activeSection)openSection(activeSection.id);else showWriteLibrary()}}
-  const characterPreview=document.getElementById('home-character-stack'),detectedCharacters=detectCharacters().slice(0,5);
+  const characterPreview=document.getElementById('home-character-stack'),detectedCharacters=detectedAll.slice(0,5);
   if(characterPreview)characterPreview.innerHTML=detectedCharacters.length?detectedCharacters.map(([name])=>`<span class="character-avatar" title="${escapeHtml(name)}">${escapeHtml(name.split(/\s+/).filter(Boolean).map(part=>part[0]||'').join('').slice(0,2).toUpperCase())}</span>`).join(''):'<span class="character-stack-empty">Your recurring characters will appear here.</span>';
   const characterLiveCount=document.getElementById('home-character-live-count');if(characterLiveCount)characterLiveCount.textContent=`${characters.toLocaleString()} recurring`;
   const webPreview=document.getElementById('home-web-preview'),webNodes=[...detectedCharacters.map(([name])=>name),...(state.webNodes||[]).map(node=>node.label)].slice(0,6);if(webPreview)webPreview.innerHTML=webNodes.length?webNodes.map((label,index)=>`<span class="web-mini-node web-mini-node-${index+1}" title="${escapeHtml(label)}">${escapeHtml(label.slice(0,1).toUpperCase())}</span>`).join(''):'<span class="web-mini-empty">Add a connection in Story Web.</span>';
@@ -1539,19 +1554,48 @@ const STOPWORDS=new Set(['The','A','An','I','He','She','They','We','It','You','U
 ['Who','Whom','Whose','What','Where','Which','Why','How'].forEach(word=>STOPWORDS.add(word));
 const COMMON_ENGLISH=new Set(['the','of','and','a','to','in','is','was','he','for','it','with','as','his','on','be','at','by','i','this','had','not','are','but','from','or','have','an','they','which','one','you','were','her','all','she','there','would','their','we','him','been','has','when','who','will','more','no','if','out','so','said','what','up','its','about','into','than','them','can','only','other','new','some','could','time','these','two','may','then','do','first','any','my','now','such','like','our','over','me','even','most','made','after','also','did','many','before','must','through','back','where','much','your','way','well','down','should','because','each','just','those','how','too','little','very','make','still','own','see','work','long','here','get','both','between','know','while','last','might','us','old','year','come','right','used','take']);
 function sectionLooksNonEnglish(html){
-  const words=(textOf(html).match(/[A-Za-z']+/g)||[]);
+  const words=(textOfFast(html).match(/[A-Za-z']+/g)||[]);
   if(words.length<20)return false; // too short to judge fairly — assume English
   let hits=0;words.forEach(w=>{if(COMMON_ENGLISH.has(w.toLowerCase()))hits++});
   return (hits/words.length)<0.08; // English prose is thick with function words; foreign text won't clear this bar
 }
+// Character recognition scans the whole manuscript. Cache it: home used to
+// run it twice per click (count + preview), each time DOMPurify-parsing
+// every chapter — seconds of frozen UI on a book-sized project. The cache
+// key hashes section HTML cheaply, so any edit invalidates it.
+let characterCache={key:'',result:null};
+function characterCacheKey(){
+  let hash=5381;
+  const mix=(str)=>{for(let i=0;i<str.length;i+=97)hash=((hash<<5)+hash+str.charCodeAt(i))|0;hash=(hash^str.length)|0};
+  (state?.sections||[]).forEach(s=>{mix(String(s.id));mix(s.html||'')});
+  mix(appSettings?.writing?.recogniserSensitivity||'balanced');
+  mix(JSON.stringify([state?.charIgnore||{},state?.charConfirmed||{},state?.charMerge||{}]));
+  return `${activeProjectId}:${hash}`;
+}
+// Fast plain-text for scanning: recognition needs words, not a sanitised DOM.
+function textOfFast(html){
+  if(!html)return '';
+  return String(html)
+    .replace(/<(p|div|li|h1|h2|br)[^>]*>/gi,'\n')
+    .replace(/<[^>]*>/g,' ')
+    .replace(/&nbsp;/gi,' ').replace(/&amp;/gi,'&').replace(/&lt;/gi,'<')
+    .replace(/&gt;/gi,'>').replace(/&quot;/gi,'"').replace(/&#39;|&apos;/gi,"'");
+}
 function detectCharacters(){
+  const cacheKey=characterCacheKey();
+  if(characterCache.key===cacheKey&&characterCache.result)return characterCache.result;
+  const result=detectCharactersUncached();
+  characterCache={key:cacheKey,result};
+  return result;
+}
+function detectCharactersUncached(){
   try {
     const sensitivity = appSettings?.writing?.recogniserSensitivity || 'balanced';
     const recognitionConfig = getCharacterRecognitionConfig(sensitivity);
     const chapters = (state?.sections || []).map(s => ({
       id: s.id,
       title: s.title || 'Untitled',
-      text: textOf(s.html || ''),
+      text: textOfFast(s.html || ''),
     }));
     const recognized = recognizeCharacters(chapters, recognitionConfig).filter(candidate => candidate.count >= 2 && (candidate.score >= recognitionConfig.threshold || state.charConfirmed?.[candidate.name]));
     if (recognized.length > 0) {
@@ -1578,8 +1622,8 @@ function detectCharacters(){
   const sections = Array.isArray(state?.sections) ? state.sections : [];
   const nonEnglish=new Set();sections.forEach(s=>{if(sectionLooksNonEnglish(s.html||''))nonEnglish.add(s.id)});
   const scanSections=sections.filter(s=>!nonEnglish.has(s.id));
-  const lowerSeen=new Set();scanSections.forEach(s=>{const plain=textOf(s.html||'').replace(/\n+/g,'. ');(plain.match(/[A-Za-z']+/g)||[]).forEach(w=>{if(/^[a-z][a-z']{2,}$/.test(w))lowerSeen.add(w)})});
-  const solo={},bigrams={};scanSections.forEach(s=>{const plain=textOf(s.html||'').replace(/\n+/g,'. '),tokens=plain.match(/[A-Za-z']+|[.!?,;]|["“”:]/g)||[];let atStart=true,prevWord='',prevCand=null;const seenSolo=new Set(),seenBig=new Set();
+  const lowerSeen=new Set();scanSections.forEach(s=>{const plain=textOfFast(s.html||'').replace(/\n+/g,'. ');(plain.match(/[A-Za-z']+/g)||[]).forEach(w=>{if(/^[a-z][a-z']{2,}$/.test(w))lowerSeen.add(w)})});
+  const solo={},bigrams={};scanSections.forEach(s=>{const plain=textOfFast(s.html||'').replace(/\n+/g,'. '),tokens=plain.match(/[A-Za-z']+|[.!?,;]|["“”:]/g)||[];let atStart=true,prevWord='',prevCand=null;const seenSolo=new Set(),seenBig=new Set();
     tokens.forEach(tok=>{if(tok===','||tok===';'){prevCand=null;return}if(tok==='.'||tok==='!'||tok==='?'||tok==='"'||tok==='“'||tok==='”'||tok===':'){atStart=true;prevCand=null;return}
       const isCand=/^[A-Z][a-z]{2,}$/.test(tok)&&!STOPWORDS.has(tok)&&!lowerSeen.has(tok.toLowerCase());
       if(isCand){if(!solo[tok])solo[tok]={count:0,sections:new Set(),midHits:0,afterDeterminer:0};solo[tok].count++;if(!atStart)solo[tok].midHits++;if(prevWord==='the'||prevWord==='a'||prevWord==='an')solo[tok].afterDeterminer++;seenSolo.add(tok);
