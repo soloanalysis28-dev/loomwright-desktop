@@ -7,7 +7,7 @@
 :root{
   --motion-micro:150ms;
   --motion-panel:250ms;
-  --motion-view:320ms;
+  --motion-view:260ms;
   --ease-spring:cubic-bezier(.22,1.25,.36,1);
   --ease-console:cubic-bezier(.16,1,.3,1);
   --ease-exit:cubic-bezier(.5,0,.75,0);
@@ -124,3 +124,22 @@ button svg[viewBox="0 0 24 24"],label svg[viewBox="0 0 24 24"],.tile-arrow svg,.
 }
 @keyframes motion-update-dot{0%,100%{transform:scale(1)}50%{transform:scale(1.25)}}
 @media (prefers-reduced-motion:reduce){.tab.has-update::after{animation:none}.about-git-progress-fill{transition:none}}
+
+/* ---- Update card: one action per state, hidden means hidden ----
+   .secondary-button sets display:inline-flex, which beats the UA
+   [hidden] rule — that is why all four update buttons showed at once. */
+.about-git-actions button[hidden],.about-git-progress[hidden]{display:none!important}
+
+/* ---- Cheaper paint on modest hardware ----
+   Backdrop blur over moving content is the priciest effect on integrated
+   graphics; keep it subtle normally, drop it in lite mode. */
+.app-nav{backdrop-filter:blur(8px) saturate(140%);-webkit-backdrop-filter:blur(8px) saturate(140%)}
+body.nav-side-mounted .app-nav{backdrop-filter:blur(10px) saturate(150%);-webkit-backdrop-filter:blur(10px) saturate(150%)}
+body.motion-lite .app-nav,body.motion-lite .nav-meta .status-pill,
+body.motion-lite .confirm-backdrop,body.motion-lite .character-sheet-backdrop,
+body.motion-lite .veritas-backdrop{backdrop-filter:none;-webkit-backdrop-filter:none}
+body.motion-lite .bg-clouds .cloud{filter:none}
+body.motion-lite .bg-snow{display:none}
+body.motion-lite .nav-indicator,body.motion-lite .tab.has-update::after{box-shadow:none}
+body.motion-lite .home-bento-card:hover,body.motion-lite .home-ai-row:hover,
+body.motion-lite .project-card:hover{transform:none}

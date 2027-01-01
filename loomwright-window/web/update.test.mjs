@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checksumFor, compareVersions, formatBytes, isNewerVersion, parseRelease, parseVersion } from './update.mjs';
+import { checksumFor, compareVersions, formatBytes, isNewerVersion, parseRelease, parseVersion, updateActionsForPhase } from './update.mjs';
 
 test('version compare handles the Loomwright scheme', () => {
   assert.deepEqual(parseVersion('v1.6.2'), [1, 6, 2]);
@@ -46,4 +46,20 @@ test('checksum lookup reads sha256sum format', () => {
   assert.equal(checksumFor(text, 'Loomwright-Setup-1.6.2.exe'), hash);
   assert.equal(checksumFor(text, 'missing.exe'), '');
   assert.equal(formatBytes(8000000), '7.6 MB');
+});
+
+test('update buttons follow one-action-per-state sequence', () => {
+  const visible = (phase) => Object.entries(updateActionsForPhase(phase))
+    .filter(([k, v]) => k !== 'checkLabel' && v).map(([k]) => k);
+  assert.deepEqual(visible('idle'), ['check']);
+  assert.deepEqual(visible('checking'), []);
+  assert.deepEqual(visible('available'), ['download']);
+  assert.deepEqual(visible('downloading'), ['cancel']);
+  assert.deepEqual(visible('verifying'), []);
+  assert.deepEqual(visible('ready'), ['install']);
+  assert.deepEqual(visible('up-to-date'), ['check']);
+  assert.equal(updateActionsForPhase('up-to-date').checkLabel, 'Check again');
+  assert.deepEqual(visible('error'), ['check']);
+  assert.equal(updateActionsForPhase('error').checkLabel, 'Try again');
+  assert.deepEqual(visible('nonsense'), ['check']);
 });

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { MOTION, directionFor, icon, iconNames, prefersReducedMotion, staggerDelay } from './motion.mjs';
+import { MOTION, directionFor, icon, iconNames, prefersReducedMotion, shouldUseLiteMotion, staggerDelay } from './motion.mjs';
 
 test('view direction follows nav order', () => {
   assert.equal(directionFor('home', 'write'), 1);
@@ -33,4 +33,13 @@ test('reduced motion is read from the window and defaults safely', () => {
   assert.equal(prefersReducedMotion({ matchMedia: () => ({ matches: true }) }), true);
   assert.equal(prefersReducedMotion({ matchMedia: () => ({ matches: false }) }), false);
   assert.equal(prefersReducedMotion({}), false);
+});
+
+test('lite motion kicks in only on consistently slow frames', () => {
+  assert.equal(shouldUseLiteMotion(Array(30).fill(16)), false);
+  assert.equal(shouldUseLiteMotion(Array(30).fill(40)), true);
+  assert.equal(shouldUseLiteMotion([16, 16, 90]), false); // too few samples
+  assert.equal(shouldUseLiteMotion([...Array(20).fill(16), ...Array(15).fill(50)]), true);
+  assert.equal(shouldUseLiteMotion([]), false);
+  assert.equal(shouldUseLiteMotion(null), false);
 });

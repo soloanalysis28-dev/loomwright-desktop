@@ -7,8 +7,8 @@ export const VIEW_ORDER = ['home', 'projects', 'write', 'metrics', 'characters',
 export const MOTION = {
   micro: 150,
   panel: 250,
-  viewExit: 130,
-  viewEnter: 320,
+  viewExit: 100,
+  viewEnter: 260,
   staggerStep: 28,
   staggerCap: 12,
   easeSpring: 'cubic-bezier(.22,1.25,.36,1)',
@@ -37,6 +37,51 @@ export function prefersReducedMotion(win = globalThis) {
   } catch {
     return false;
   }
+}
+
+// Quality scaling for modest hardware (T440-class): if frames during view
+// transitions consistently miss, the app drops expensive paint (backdrop
+// blur, cloud blur, glows) via body.motion-lite instead of feeling laggy.
+// Pure decision helper is unit-tested; the monitor samples real frames.
+export function shouldUseLiteMotion(frameTimes) {
+  const samples = (frameTimes || []).filter((t) => Number.isFinite(t) && t > 0);
+  if (samples.length < 12) return false;
+  const sorted = [...samples].sort((a, b) => a - b);
+  const median = sorted[Math.floor(sorted.length / 2)];
+  const slowShare = samples.filter((t) => t > 34).length / samples.length;
+  return median > 24 || slowShare > 0.35;
+}
+
+let liteMotionDecided = false;
+export function monitorTransitionFrames() {
+  if (liteMotionDecided || typeof document === 'undefined' || prefersReducedMotion()) return;
+  if (document.body.classList.contains('motion-lite')) { liteMotionDecided = true; return; }
+  const times = [];
+  let last = performance.now();
+  let frames = 0;
+  const tick = (now) => {
+    times.push(now - last);
+    last = now;
+    frames += 1;
+    if (frames < 40) { requestAnimationFrame(tick); return; }
+    // Ignore the first frame (click handling) and any tab-switch gaps.
+    const usable = times.slice(1).filter((t) => t < 250);
+    if (shouldUseLiteMotion(usable)) {
+      document.body.classList.add('motion-lite');
+      try { localStorage.setItem('loomwright_motion_lite', '1'); } catch { /* private mode */ }
+    }
+    liteMotionDecided = true;
+  };
+  requestAnimationFrame(tick);
+}
+
+export function restoreLiteMotionPreference() {
+  try {
+    if (localStorage.getItem('loomwright_motion_lite') === '1') {
+      document.body.classList.add('motion-lite');
+      liteMotionDecided = true;
+    }
+  } catch { /* ignore */ }
 }
 
 // One consistent inline SVG icon set: 24 grid, 1.8 stroke, round caps/joins.

@@ -1,6 +1,6 @@
 # Build loomwright.exe and both installers (.exe and .msi)
 param(
-    [string]$Version = "1.6.2",
+    [string]$Version = "1.6.3",
     [switch]$SkipCargo
 )
 

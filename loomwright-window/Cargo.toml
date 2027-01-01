@@ -1,6 +1,6 @@
 [package]
 name = "loomwright"
-version = "1.6.2"
+version = "1.6.3"
 edition = "2021"
 description = "Loomwright — native Windows shell around the original Loomwright interface"
 build = "build.rs"
