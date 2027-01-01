@@ -1,13 +1,11 @@
 # Loomwright Desktop — Handover
 
-**Last refreshed:** 2026-12-30
+**Last refreshed:** 2027-01-01
 **Repository:** `https://github.com/soloanalysis28-dev/loomwright-desktop`
-**Current version:** 1.6.1 (2026-12-30) — built and smoke-tested in CI as
-a workflow artifact; no public GitHub release published for it yet (Halo
-asked for the version bump, not a release). Last published release is
-1.6.0.9 (2026-11-27), EXE and MSI installers plus SHA-256 checksums. The
-October notes about a broken MSI build are history: both installers build
-and pass install/uninstall smoke tests in CI.
+**Current version:** 1.6.2 (2027-01-01) — published as the public GitHub
+release v1.6.2 (EXE and MSI installers plus SHA-256 checksums), replacing
+1.6.0.9 (2026-11-27) as latest. 1.6.1 (2026-12-30) was a CI-artifact test
+build only, never released.
 
 ## What the app is
 
@@ -20,13 +18,20 @@ the loopback server on `127.0.0.1:47832`.
 
 ## Current state
 
-- `main` carries 1.6.1: the data-safety pass, Veritas Ollama auto-start,
-  and the version bump from 1.6.0.9 (see "1.6.1" in the README changelog).
-  Display version 1.6.1, Windows file version 1.6.1.0, MSI database
-  version 1.12.10000 (patch × 10000 + revision × 1000, upgrading 1.6.0.9's
-  1.12.9000). Tag/workflow validation accepts three to six numeric parts,
-  so a future v1.6.1 tag works and older tags stay valid. No public
-  release or tag was published for 1.6.1.
+- `main` carries 1.6.2: the 1.6.1 data-safety pass and Veritas Ollama
+  auto-start, plus console-quality motion/iconography (`web/motion.css`,
+  `web/motion.mjs`) and in-app streaming updates (`src/update.rs`,
+  `web/update.mjs`). Display version 1.6.2, Windows file version 1.6.2.0,
+  MSI database version 1.12.20000 (patch × 10000 + revision × 1000).
+  Tag/workflow validation accepts three to six numeric parts.
+- In-app updates: the loopback server checks the public GitHub Releases
+  API (no token in the app), streams the EXE installer to
+  `%APPDATA%\Loomwright\updates\` with progress/cancel, verifies SHA-256
+  against the release `checksums.txt`, then Restart to update launches the
+  verified installer and exits (frontend flushes autosave first). GitHub
+  links are fallback only. Builds before 1.6.2 have the old stub card and
+  cannot stream; their jump to 1.6.2 is one manual download. Note
+  `web/desktop.js` must leave `#update-card` untouched.
 - Data-safety pass, in one place:
   - `shared.json` writes are atomic (temp file, fsync, rename), with dated
     backups in `%APPDATA%\Loomwright\backups\` (newest ten kept; taken on

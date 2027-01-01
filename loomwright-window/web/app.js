@@ -6,13 +6,15 @@ import { WRITING_DEFAULTS, BUNDLED_FONTS, normalizeWritingSettings } from './wri
 import { smartenInput } from './smart-typography.mjs';
 import { recognizeCharacters, getCharacterRecognitionConfig, SENSITIVITY_THRESHOLDS } from './character-recognition.mjs';
 import { splitDocumentHtml } from './chapter-splitting.mjs';
+import { formatBytes } from './update.mjs';
+import { closeWithMotion, directionFor, icon, initNavIndicator, prefersReducedMotion, staggerChildren, switchViewWithMotion } from './motion.mjs';
 import { attachVeritasReferenceSections, buildVeritasPrompt, buildVeritasStoryGraph, cleanVeritasResponse, findPromptReferencedChapters, getVeritasViewConversation, normalizeVeritasConversation, serializeVeritasViewContext, VERITAS_MAX_LINKED_CHAPTERS } from './veritas-chat.mjs';
 const mammoth=window.mammoth;
 window.pdfjsLib=pdfjsLib;
 pdfjsLib.GlobalWorkerOptions.workerSrc=new URL('./vendor/pdfjs/build/pdf.worker.min.mjs',import.meta.url).href;
 const PDF_CMAP_URL=new URL('./vendor/pdfjs/cmaps/',import.meta.url).href;
 const PDF_STANDARD_FONT_URL=new URL('./vendor/pdfjs/standard_fonts/',import.meta.url).href;
-const APP_VERSION='1.6.1';
+const APP_VERSION='1.6.2';
 const VERITAS_EDITION=new URLSearchParams(window.location.search).get('edition')==='veritas';
 const VERITAS_EDITION_KEY='loomwright_veritas_edition_v1';
 if(VERITAS_EDITION)document.documentElement.classList.add('veritas-edition');
@@ -251,19 +253,68 @@ async function checkAppStatusWarning(){
 let deferredInstallPrompt=null;
 function setOfflineAppStatus(message){const el=document.getElementById('offline-app-status');if(el)el.textContent=message}
 function renderAppVersion(){const el=document.getElementById('app-version-settings');if(el)el.textContent=`v${APP_VERSION}`}
-function renderGitStatus(data){
-  const status=document.getElementById('about-git-status'),button=document.getElementById('git-update-button'),progress=document.getElementById('about-git-progress'),fill=document.getElementById('about-git-progress-fill');if(!status)return;
-  const operation=data?.operation||{},running=Boolean(operation.running),hasError=!data?.silent&&(Boolean(data?.error)||operation.ok===false),percent=running?(operation.step==='push'?72:34):0;status.classList.toggle('is-running',running);status.classList.toggle('is-error',hasError);
-  if(data?.error&&!data?.silent)status.textContent=data.error;else if(running)status.textContent=operation.step==='push'?'Updating local changes to GitHub…':'Updating Loomwright from GitHub…';
-  status.hidden=!running&&!hasError;if(button)button.disabled=running;if(progress){progress.hidden=!running;progress.classList.toggle('is-complete',false);progress.classList.toggle('is-error',hasError)}if(fill)fill.style.width=`${percent}%`;
+let updatePollTimer=null;
+function renderUpdateStatus(data){
+  const status=document.getElementById('update-status');if(!status||!data)return;
+  const check=document.getElementById('update-check-button'),download=document.getElementById('update-download-button'),
+    cancel=document.getElementById('update-cancel-button'),install=document.getElementById('update-install-button'),
+    progress=document.getElementById('update-progress'),fill=document.getElementById('update-progress-fill'),
+    badge=document.getElementById('update-badge');
+  const phase=data.phase||'idle',busy=['checking','downloading','verifying'].includes(phase);
+  const messages={
+    idle:'Not checked yet this session.',
+    checking:'Checking GitHub for a newer version…',
+    'up-to-date':`You're on the latest published version (v${data.current}).`,
+    available:`Loomwright v${data.latest} is available${data.installerSize?` (${formatBytes(data.installerSize)})`:''}. Download it here — writing stays untouched.`,
+    downloading:`Downloading v${data.latest}… ${Math.round(data.percent||0)}% (${formatBytes(data.downloaded)} of ${formatBytes(data.installerSize)})`,
+    verifying:'Download finished. Verifying it against the release checksum…',
+    ready:`v${data.latest} is downloaded and verified. Restart when you're ready — Loomwright saves first.`,
+    error:data.error||'The update check could not finish. The GitHub link below still works.',
+  };
+  status.textContent=messages[phase]||messages.idle;
+  status.classList.toggle('is-error',phase==='error');
+  status.classList.toggle('is-running',busy);
+  if(badge)badge.textContent=phase==='available'||phase==='ready'?'Update ready':'In-app';
+  if(check){check.disabled=busy;check.hidden=phase==='available'||phase==='ready'}
+  if(download)download.hidden=phase!=='available';
+  if(cancel)cancel.hidden=phase!=='downloading';
+  if(install)install.hidden=phase!=='ready';
+  if(progress){progress.hidden=!['downloading','verifying'].includes(phase);progress.classList.toggle('is-error',phase==='error')}
+  if(fill)fill.style.width=`${phase==='verifying'?100:Math.round(data.percent||0)}%`;
+  document.querySelector('.tab[data-view="settings"]')?.classList.toggle('has-update',['available','ready'].includes(phase));
+  clearTimeout(updatePollTimer);
+  if(busy)updatePollTimer=setTimeout(refreshUpdateStatus,600);
 }
-async function readGitResponse(response){const type=response.headers.get('content-type')||'';if(!type.includes('application/json')){await response.text();throw new Error('Update service unavailable. Pull the latest app code and restart the local server.')}const data=await response.json();if(!response.ok)throw new Error(data.error||'Git update could not start.');return data}
-async function refreshGitStatus(){try{const response=await fetch(new URL('./api/git/status',import.meta.url),{cache:'no-store',headers:{'X-Loomwright':'1'}});const data=await readGitResponse(response);renderGitStatus(data)}catch(error){renderGitStatus({error:error.message,silent:true})}}
-async function runGitUpdate(){
-  const button=document.getElementById('git-update-button');if(!button||button.disabled)return;button.disabled=true;renderGitStatus({operation:{running:true,step:'pull'}});
-  try{const response=await fetch(new URL('./api/git/sync',import.meta.url),{method:'POST',headers:{'Content-Type':'application/json','X-Loomwright':'1'}});const data=await readGitResponse(response);renderGitStatus(data);setTimeout(refreshGitStatus,700)}catch(error){renderGitStatus({error:error.message});if(button)button.disabled=false}
+async function updateRequest(path,method='GET'){
+  const response=await fetch(new URL(path,import.meta.url),{method,cache:'no-store',headers:{'X-Loomwright':'1'}});
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(data.error||'The update service could not finish that step.');
+  return data;
 }
-function setupGitSync(){document.getElementById('git-update-button')?.addEventListener('click',runGitUpdate);refreshGitStatus();setInterval(refreshGitStatus,5000)}
+async function refreshUpdateStatus(){try{renderUpdateStatus(await updateRequest('./api/update/status'))}catch(_){/* browser preview: no desktop service */}}
+async function checkForUpdates(silent=false){
+  renderUpdateStatus({phase:'checking',current:APP_VERSION});
+  try{renderUpdateStatus(await updateRequest('./api/update/check','POST'))}
+  catch(error){if(!silent)renderUpdateStatus({phase:'error',current:APP_VERSION,error:'Could not check for updates from here. The GitHub link below still works.'});else renderUpdateStatus({phase:'idle',current:APP_VERSION})}
+}
+function setupUpdates(){
+  document.getElementById('update-check-button')?.addEventListener('click',()=>checkForUpdates());
+  document.getElementById('update-download-button')?.addEventListener('click',async()=>{
+    try{renderUpdateStatus(await updateRequest('./api/update/download','POST'))}
+    catch(error){renderUpdateStatus({phase:'error',current:APP_VERSION,error:error.message})}
+  });
+  document.getElementById('update-cancel-button')?.addEventListener('click',async()=>{
+    try{renderUpdateStatus(await updateRequest('./api/update/cancel','POST'));setTimeout(refreshUpdateStatus,700)}catch(_){}
+  });
+  document.getElementById('update-install-button')?.addEventListener('click',async()=>{
+    flushWriterSave();save();
+    renderUpdateStatus({phase:'verifying',current:APP_VERSION,latest:document.getElementById('update-badge')?.textContent});
+    try{await updateRequest('./api/update/install','POST');toast('Saved. Starting the update installer…')}
+    catch(error){renderUpdateStatus({phase:'error',current:APP_VERSION,error:error.message})}
+  });
+  refreshUpdateStatus();
+  setTimeout(()=>checkForUpdates(true),4000);
+}
 async function offlineCacheCount(){const names=(await caches.keys()).filter(name=>name.startsWith('loomwright-offline-'));let count=0;for(const name of names)count+=(await (await caches.open(name)).keys()).length;return count}
 function updateInstallButton(){const button=document.getElementById('install-app');if(button)button.hidden=!deferredInstallPrompt}
 async function prepareOfflineApp(){
@@ -646,7 +697,7 @@ function applyTheme(){
   const veritasSidebar=document.getElementById('veritas-sidebar'),veritasSidebarToggle=document.getElementById('veritas-sidebar-toggle'),veritasSidebarOpen=appSettings.veritasEnabled&&appSettings.veritasSidebarOpen&&veritasViewAvailable;
   if(veritasSidebar)veritasSidebar.hidden=!veritasSidebarOpen;
   document.querySelector('main')?.classList.toggle('has-veritas-sidebar',veritasSidebarOpen);
-  if(veritasSidebarToggle){veritasSidebarToggle.hidden=!appSettings.veritasEnabled;veritasSidebarToggle.setAttribute('aria-expanded',String(veritasSidebarOpen));veritasSidebarToggle.textContent=veritasSidebarOpen?'✦ Veritas · Hide':'✦ Veritas'}
+  if(veritasSidebarToggle){veritasSidebarToggle.hidden=!appSettings.veritasEnabled;veritasSidebarToggle.setAttribute('aria-expanded',String(veritasSidebarOpen));veritasSidebarToggle.innerHTML=icon('sparkle')+(veritasSidebarOpen?' Veritas · Hide':' Veritas')}
   const navSegmented = document.getElementById('nav-position-segmented');
   if (navSegmented) {
     navSegmented.querySelectorAll('.segmented-item').forEach(btn => {
@@ -879,11 +930,19 @@ function updateWriterStatus(){
   updateWriterStatusFast(editor);
 }
 
+let updateNavIndicator=()=>{};
 function switchView(name){
   flushWriterSave();
+  const current=document.querySelector('.view.active');
+  const from=current?.id?.replace('view-','');
+  if(!current||from===name||prefersReducedMotion()){applyView(name);return}
+  switchViewWithMotion({fromEl:current,toEl:document.getElementById('view-'+name),direction:directionFor(from,name),apply:()=>applyView(name)});
+}
+function applyView(name){
   if(['write','metrics','characters','web'].includes(name))veritasContextView=name;
   if(name!=='write'){document.body.classList.remove('writer-focus');document.getElementById('writer-statusbar').hidden=true}
   document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('active',b.dataset.view===name));
+  requestAnimationFrame(()=>updateNavIndicator());
   document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id==='view-'+name));
   applyTheme();
   renderFeatureGuide(name);
@@ -901,6 +960,7 @@ function switchView(name){
   }
   window.scrollTo({top:0,behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
 }
+updateNavIndicator=initNavIndicator(document.querySelector('.app-nav'));
 document.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>switchView(t.dataset.view)));
 document.querySelectorAll('[data-open-view]').forEach(b=>b.addEventListener('click',()=>switchView(b.dataset.openView)));
 
@@ -927,7 +987,7 @@ function renderHome(){
   const webPreview=document.getElementById('home-web-preview'),webNodes=[...detectedCharacters.map(([name])=>name),...(state.webNodes||[]).map(node=>node.label)].slice(0,6);if(webPreview)webPreview.innerHTML=webNodes.length?webNodes.map((label,index)=>`<span class="web-mini-node web-mini-node-${index+1}" title="${escapeHtml(label)}">${escapeHtml(label.slice(0,1).toUpperCase())}</span>`).join(''):'<span class="web-mini-empty">Add a connection in Story Web.</span>';
   const webLiveCount=document.getElementById('home-web-live-count');if(webLiveCount)webLiveCount.textContent=`${(characters+(state.webNodes||[]).length).toLocaleString()} story nodes`;
   const ringValue=document.getElementById('home-finalise-ring-value'),ring=document.querySelector('.bento-progress-ring');if(ringValue)ringValue.textContent=`${pct}%`;if(ring)ring.style.setProperty('--finalise-progress',`${pct}%`);
-  const recentList=document.getElementById('home-recent-sections'),recentSections=[activeSection,...state.sections.filter(section=>section!==activeSection)].filter(Boolean).slice(0,4);if(recentList){recentList.innerHTML=recentSections.map(section=>`<button class="home-recent-item" type="button" data-home-section="${escapeHtml(String(section.id))}"><span class="home-recent-index">${escapeHtml((section.title||'U').trim().slice(0,1).toUpperCase())}</span><span><strong>${escapeHtml(section.title||'Untitled section')}</strong><small>${wc(section.html||'').toLocaleString()} words</small></span><span class="home-recent-arrow">→</span></button>`).join('');recentList.querySelectorAll('[data-home-section]').forEach(button=>button.addEventListener('click',()=>{switchView('write');openSection(button.dataset.homeSection)}))}
+  const recentList=document.getElementById('home-recent-sections'),recentSections=[activeSection,...state.sections.filter(section=>section!==activeSection)].filter(Boolean).slice(0,4);if(recentList){recentList.innerHTML=recentSections.map(section=>`<button class="home-recent-item" type="button" data-home-section="${escapeHtml(String(section.id))}"><span class="home-recent-index">${escapeHtml((section.title||'U').trim().slice(0,1).toUpperCase())}</span><span><strong>${escapeHtml(section.title||'Untitled section')}</strong><small>${wc(section.html||'').toLocaleString()} words</small></span><span class="home-recent-arrow">${icon('arrow-right')}</span></button>`).join('');staggerChildren(recentList,recentSections.map(s=>s.id).join(','));recentList.querySelectorAll('[data-home-section]').forEach(button=>button.addEventListener('click',()=>{switchView('write');openSection(button.dataset.homeSection)}))}
 }
 function renderDocumentList(){
   const list=document.getElementById('document-list');
@@ -945,6 +1005,7 @@ function renderDocumentList(){
     item.addEventListener('click',()=>openSection(section.id));
     list.appendChild(item);
   });
+  staggerChildren(list,state.sections.map(s=>s.id).join(','));
   renderTemplateLibrary();
 }
 function renderTemplateLibrary(){
@@ -954,13 +1015,13 @@ function renderTemplateLibrary(){
   if(count)count.textContent=`${templates.length} ${templates.length===1?'template':'templates'}`;
   grid.innerHTML='';
   if(!templates.length){
-    grid.innerHTML='<div class="template-empty"><span class="template-empty-mark" aria-hidden="true">＋</span><div><strong>Your templates will appear here</strong><span>Upload a .txt or .docx template to start a new chapter from it.</span></div></div>';
+    grid.innerHTML='<div class="template-empty"><span class="template-empty-mark" aria-hidden="true">'+icon('plus')+'</span><div><strong>Your templates will appear here</strong><span>Upload a .txt or .docx template to start a new chapter from it.</span></div></div>';
     return;
   }
   templates.forEach(template=>{
     const card=document.createElement('article');card.className='template-card';
     const preview=textOf(template.html).replace(/\s+/g,' ').trim().slice(0,120)||'Blank writing template';
-    card.innerHTML=`<button class="template-use" type="button" data-template-id="${escapeHtml(template.id)}" aria-label="Create a chapter from ${escapeHtml(template.title)}"><span class="template-card-top"><span class="template-mark" aria-hidden="true">T</span><span class="template-name">${escapeHtml(template.title)}</span></span><span class="template-preview">${escapeHtml(preview)}</span><span class="template-card-footer"><span>${wc(template.html).toLocaleString()} words</span><span>Use template →</span></span></button><button class="template-delete" type="button" data-delete-template="${escapeHtml(template.id)}" aria-label="Remove ${escapeHtml(template.title)} template" title="Remove template">×</button>`;
+    card.innerHTML=`<button class="template-use" type="button" data-template-id="${escapeHtml(template.id)}" aria-label="Create a chapter from ${escapeHtml(template.title)}"><span class="template-card-top"><span class="template-mark" aria-hidden="true">T</span><span class="template-name">${escapeHtml(template.title)}</span></span><span class="template-preview">${escapeHtml(preview)}</span><span class="template-card-footer"><span>${wc(template.html).toLocaleString()} words</span><span>Use template →</span></span></button><button class="template-delete" type="button" data-delete-template="${escapeHtml(template.id)}" aria-label="Remove ${escapeHtml(template.title)} template" title="Remove template">${icon('close')}</button>`;
     card.querySelector('[data-template-id]').addEventListener('click',()=>createSectionFromTemplate(template.id));
     card.querySelector('[data-delete-template]').addEventListener('click',event=>{event.stopPropagation();if(!window.confirm(`Remove the “${template.title}” template? Existing chapters created from it will not change.`))return;state.templates=state.templates.filter(item=>item.id!==template.id);save();renderTemplateLibrary()});
     grid.appendChild(card);
@@ -1072,6 +1133,7 @@ function renderProjects(){
     const remove=document.createElement('button');remove.type='button';remove.className='del';remove.textContent='Delete';remove.title='Delete this project from this browser';remove.onclick=()=>deleteProject(project.id);actions.appendChild(remove);
     card.appendChild(actions);grid.appendChild(card);
   });
+  staggerChildren(grid,projects.map(p=>p.id).join(','));
   renderFeatureGuide('projects');
   if(!projects.length)grid.innerHTML='<div class="project-empty">No projects yet. Create one above to start a book.</div>';
 }
@@ -1242,7 +1304,7 @@ function renderEditor(){
       </div>
       <div class="tb-group" role="group" aria-label="Lists and indentation">
         <button type="button" data-cmd="insertUnorderedList" aria-label="Bulleted list" title="Bulleted list">${ribbonIcon('bullets')}</button><button type="button" data-cmd="insertOrderedList" aria-label="Numbered list" title="Numbered list">${ribbonIcon('numbers')}</button>
-        <button type="button" data-cmd="outdent" aria-label="Decrease indent" title="Decrease indent">⇤</button><button type="button" data-cmd="indent" aria-label="Increase indent" title="Increase indent">⇥</button><span class="tb-group-label">Lists</span>
+        <button type="button" data-cmd="outdent" aria-label="Decrease indent" title="Decrease indent">${icon('outdent')}</button><button type="button" data-cmd="indent" aria-label="Increase indent" title="Increase indent">${icon('indent')}</button><span class="tb-group-label">Lists</span>
       </div>
       <div class="tb-group" role="group" aria-label="Line spacing">
         <select id="tb-linespacing" aria-label="Line spacing"><option value="1.4">Single</option><option value="1.6">1.15</option><option value="1.8">1.5</option><option value="2.2">Double</option></select><span class="tb-group-label">Spacing</span>
@@ -1575,7 +1637,7 @@ function jumpToCharacterChapter(name,chapterId){const chapter=state.sections.fin
 function openCharacterSheet(name,focus=''){
   const modal=document.getElementById('character-sheet'),row=characterRows().find(item=>item.name===name);if(!modal||!row)return;const profile=row.profile;modal.dataset.character=name;modal.querySelector('#character-sheet-title').textContent=name;modal.querySelector('#char-sheet-name').value=name;modal.querySelector('#char-sheet-role').value=profile.role;modal.querySelector('#char-sheet-description').value=profile.description||'';modal.querySelector('#char-sheet-aliases').value=row.aliases.join(', ');modal.querySelector('#char-sheet-first').textContent=row.first?`${row.first.chapter.title||'Untitled'} · ${row.first.count} mention${row.first.count===1?'':'s'}`:'Not found';modal.querySelector('#char-sheet-relationships').value=profile.relationships||row.oftenWith.join(', ');modal.querySelector('#char-sheet-notes').value=profile.notes||'';const mergeSelect=modal.querySelector('#char-sheet-merge');mergeSelect.innerHTML='<option value="">Choose a character…</option>'+characterRows().filter(item=>item.name!==name).map(item=>`<option value="${escapeHtml(item.name)}">${escapeHtml(item.name)}</option>`).join('');modal.hidden=false;requestAnimationFrame(()=>modal.querySelector(focus?`#char-sheet-${focus}`:'#char-sheet-name')?.focus())
 }
-function closeCharacterSheet(){const modal=document.getElementById('character-sheet');if(modal)modal.hidden=true}
+function closeCharacterSheet(){const modal=document.getElementById('character-sheet');if(modal)closeWithMotion(modal,()=>{modal.hidden=true})}
 function saveCharacterSheet(){const modal=document.getElementById('character-sheet');if(!modal)return;const oldName=modal.dataset.character,newName=modal.querySelector('#char-sheet-name').value.trim().slice(0,120);if(!newName){toast('Give this character a name first.');return}const profile={role:modal.querySelector('#char-sheet-role').value,description:modal.querySelector('#char-sheet-description').value.trim(),aliases:modal.querySelector('#char-sheet-aliases').value.split(',').map(value=>value.trim()).filter(Boolean).slice(0,20),relationships:modal.querySelector('#char-sheet-relationships').value.trim(),notes:modal.querySelector('#char-sheet-notes').value.trim()};if(newName!==oldName){state.charMerge=state.charMerge||{};state.charMerge[oldName]=newName;state.charProfiles[newName]=profile;delete state.charProfiles[oldName];if(state.charNotes?.[oldName]){state.charNotes[newName]=state.charNotes[oldName];delete state.charNotes[oldName]}}else saveCharacterProfile(oldName,profile);if(newName!==oldName){save();renderCharacters();renderHome();renderWeb()}completeFeatureGuide('characters');closeCharacterSheet()}
 function confirmReviewCandidate(name){state.charConfirmed=state.charConfirmed||{};state.charReviewResolved=state.charReviewResolved||{};state.charConfirmed[name]=true;state.charReviewResolved[name]='confirmed';save();renderCharacters();renderHome();renderWeb();renderMetrics();toast(`${name} added to the character roster.`)}
 function renderCharacters(){
@@ -1739,7 +1801,7 @@ function showConfirmDialog(title,message,confirmLabel='Delete project'){
   requestAnimationFrame(()=>document.getElementById('confirm-dialog-cancel')?.focus());
   return new Promise(resolve=>{confirmResolver=resolve});
 }
-function closeConfirmDialog(result){const backdrop=document.getElementById('confirm-dialog');if(!backdrop||backdrop.hidden)return;backdrop.hidden=true;const resolver=confirmResolver;confirmResolver=null;confirmPreviousFocus?.focus?.();confirmPreviousFocus=null;resolver?.(result)}
+function closeConfirmDialog(result){const backdrop=document.getElementById('confirm-dialog');if(!backdrop||backdrop.hidden)return;closeWithMotion(backdrop,()=>{backdrop.hidden=true});const resolver=confirmResolver;confirmResolver=null;confirmPreviousFocus?.focus?.();confirmPreviousFocus=null;resolver?.(result)}
 function setupConfirmDialog(){const backdrop=document.getElementById('confirm-dialog');document.getElementById('confirm-dialog-cancel')?.addEventListener('click',()=>closeConfirmDialog(false));document.getElementById('confirm-dialog-confirm')?.addEventListener('click',()=>closeConfirmDialog(true));backdrop?.addEventListener('click',event=>{if(event.target===backdrop)closeConfirmDialog(false)});document.addEventListener('keydown',event=>{if(!backdrop?.hidden&&event.key==='Escape'){event.preventDefault();closeConfirmDialog(false)}})}
 function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');clearTimeout(t._timer);t._timer=setTimeout(()=>t.classList.remove('show'),2600)}
 function revealApp(){clearTimeout(introTimer);const splash=document.getElementById('splash'),shell=document.getElementById('app-shell');splash.classList.add('leaving');shell.classList.add('is-ready');setTimeout(()=>{splash.hidden=true},360)}
@@ -2646,7 +2708,7 @@ renderFeatureGuides();
 renderAppVersion();
 renderHome();
 setupZenMode();
-setupGitSync();
+setupUpdates();
 setupWriteDragDrop();
 initDragonFlight();
 window.addEventListener('beforeunload', () => { flushWriterSave(); });

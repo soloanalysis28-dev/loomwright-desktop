@@ -1,13 +1,13 @@
 # Build loomwright.exe and both installers (.exe and .msi)
 param(
-    [string]$Version = "1.6.1",
+    [string]$Version = "1.6.2",
     [switch]$SkipCargo
 )
 
 $ErrorActionPreference = 'Stop'
 $versionParts = $Version.Split('.')
 if (($versionParts.Count -lt 3 -or $versionParts.Count -gt 6) -or $versionParts.Where({ $_ -notmatch '^\d+$' }).Count -gt 0) {
-    throw "Version must contain three, four, five, or six numeric parts, for example 1.6.1 or 1.6.0.8.5.1."
+    throw "Version must contain three, four, five, or six numeric parts, for example 1.6.2 or 1.6.0.8.5.1."
 }
 
 $major = [int]$versionParts[0]

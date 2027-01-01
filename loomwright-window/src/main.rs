@@ -10,6 +10,7 @@
 mod assets;
 mod veritas;
 mod server;
+mod update;
 
 use tao::{
     dpi::LogicalSize,

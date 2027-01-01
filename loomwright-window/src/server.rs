@@ -23,6 +23,7 @@
 //! is an operating-system limit, not something this server can prevent.
 
 use crate::assets::{mime, WEB};
+use crate::update::{self, SharedUpdate, UpdateState};
 use crate::veritas::Veritas;
 use ollama_rs::Ollama;
 use serde::Deserialize;
@@ -64,6 +65,7 @@ struct Store {
 struct Shared {
     store: Mutex<Store>,
     focus: Arc<dyn Fn() + Send + Sync>,
+    update: SharedUpdate,
 }
 
 pub struct Server {
@@ -84,6 +86,7 @@ impl Server {
         let shared = Arc::new(Shared {
             store: Mutex::new(store),
             focus,
+            update: Arc::new(Mutex::new(UpdateState::default())),
         });
         let worker = shared.clone();
         std::thread::spawn(move || {
@@ -654,16 +657,31 @@ fn route(
                 }),
             )
         }
-        ("GET", "/api/git/status") => (
-            "200 OK".into(),
-            "application/json".into(),
-            br#"{"branch":"main","commit":"installed","message":"Desktop build","summary":"","dirty":false,"operation":{"running":false,"action":null,"step":null,"startedAt":null,"finishedAt":null,"ok":null,"output":"","error":""}}"#.to_vec(),
-        ),
-        ("POST", "/api/git/sync") | ("POST", "/api/git/pull") | ("POST", "/api/git/push") => (
-            "409 Conflict".into(),
-            "application/json".into(),
-            br#"{"error":"Loomwright updates are delivered through the installer."}"#.to_vec(),
-        ),
+        ("GET", "/api/update/status") => {
+            json_response("200 OK", shared.update.lock().unwrap().to_json())
+        }
+        ("POST", "/api/update/check") => {
+            update::check(&shared.update);
+            json_response("200 OK", shared.update.lock().unwrap().to_json())
+        }
+        ("POST", "/api/update/download") => {
+            update::start_download(shared.update.clone(), data_dir());
+            json_response("200 OK", shared.update.lock().unwrap().to_json())
+        }
+        ("POST", "/api/update/cancel") => {
+            update::cancel_download(&shared.update);
+            json_response("200 OK", shared.update.lock().unwrap().to_json())
+        }
+        ("POST", "/api/update/install") => match update::install(&shared.update) {
+            Ok(()) => json_response(
+                "200 OK",
+                serde_json::json!({ "installing": true }),
+            ),
+            Err(error) => json_response(
+                "409 Conflict",
+                serde_json::json!({ "error": error }),
+            ),
+        },
         ("GET", "/api/sync") => {
             let store = shared.store.lock().unwrap();
             let value = serde_json::json!({
