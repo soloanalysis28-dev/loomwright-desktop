@@ -88,9 +88,9 @@ Download the current Windows release from [**GitHub Releases**](https://github.c
 
 | Format | File | Recommended For |
 |---|---|---|
-| **EXE** | [`Loomwright-Setup-1.6.1.exe`](https://github.com/soloanalysis28-dev/loomwright-desktop/releases/download/v1.6.1/Loomwright-Setup-1.6.1.exe) | Standard Windows setup with desktop and Start-menu shortcuts |
-| **MSI** | [`Loomwright-Setup-1.6.1.msi`](https://github.com/soloanalysis28-dev/loomwright-desktop/releases/download/v1.6.1/Loomwright-Setup-1.6.1.msi) | Windows Installer, enterprise, and scripted deployments |
-| **Checksums** | [`checksums.txt`](https://github.com/soloanalysis28-dev/loomwright-desktop/releases/download/v1.6.1/checksums.txt) | Verify downloaded installer integrity |
+| **EXE** | [`Loomwright-Setup-1.6.2.exe`](https://github.com/soloanalysis28-dev/loomwright-desktop/releases/download/v1.6.2/Loomwright-Setup-1.6.2.exe) | Standard Windows setup with desktop and Start-menu shortcuts |
+| **MSI** | [`Loomwright-Setup-1.6.2.msi`](https://github.com/soloanalysis28-dev/loomwright-desktop/releases/download/v1.6.2/Loomwright-Setup-1.6.2.msi) | Windows Installer, enterprise, and scripted deployments |
+| **Checksums** | [`checksums.txt`](https://github.com/soloanalysis28-dev/loomwright-desktop/releases/download/v1.6.2/checksums.txt) | Verify downloaded installer integrity |
 
 Both installers are per-user packages and do not require administrator privileges. The EXE is the simplest choice for most Windows users; choose MSI for managed or scripted deployment.
 
@@ -137,7 +137,7 @@ You can build the application and both installers locally using PowerShell:
 
 ```powershell
 # Build the binary, .exe (NSIS), and .msi (WiX)
-.\tools\build-installers.ps1 -Version 1.6.1
+.\tools\build-installers.ps1 -Version 1.6.2
 ```
 
 Or step-by-step:
@@ -145,21 +145,21 @@ Or step-by-step:
 ```powershell
 # 1. Build application binary
 cd loomwright-window
-$env:LOOMWRIGHT_DISPLAY_VERSION = "1.6.1"
+$env:LOOMWRIGHT_DISPLAY_VERSION = "1.6.2"
 cargo build --release          # → target\release\loomwright.exe
 
 # 2. Build NSIS (.exe) installer
 cd ..\installer
-makensis /DVERSION=1.6.1 /DFILE_VERSION=1.6.1.0 loomwright.nsi # → Loomwright-Setup-1.6.1.exe
+makensis /DVERSION=1.6.2 /DFILE_VERSION=1.6.2.0 loomwright.nsi # → Loomwright-Setup-1.6.2.exe
 
 # 3. Build WiX (.msi) installer (requires WiX Toolset v3)
-candle "-dVersion=1.12.10000" "-dDisplayVersion=1.6.1" loomwright.wxs -out loomwright.wixobj
-light -sval loomwright.wixobj -out Loomwright-Setup-1.6.1.msi
+candle "-dVersion=1.12.20000" "-dDisplayVersion=1.6.2" loomwright.wxs -out loomwright.wixobj
+light -sval loomwright.wixobj -out Loomwright-Setup-1.6.2.msi
 ```
 
-The app and installer display version is `1.6.1`. Windows executable file
-metadata uses `1.6.1.0` (three-part display versions pad the revision with
-0); the MSI database uses `1.12.10000`, packing the patch and revision into
+The app and installer display version is `1.6.2`. Windows executable file
+metadata uses `1.6.2.0` (three-part display versions pad the revision with
+0); the MSI database uses `1.12.20000`, packing the patch and revision into
 its build field (`patch × 10000 + revision × 1000`) so it upgrades prior
 installs cleanly — including 1.6.0.9 at `1.12.9000` — because Windows
 Installer accepts only three numeric fields. Its
@@ -279,10 +279,23 @@ cut mid-save leaves either the old or the new complete file.
   plus a "New window" command.
 - Settings → *Offline & storage* and *About* are rewritten for the desktop by
   `loomwright-window/web/desktop.js` (bundled files instead of "prepare offline",
-  release link instead of the development Git sync card). The page's own wording
+  the in-app update card is left untouched). The page's own wording
   is untouched; the desktop script adjusts it at runtime.
 
 ## Changelog
+
+### 1.6.2 (2027-01-01)
+- Console-quality motion: sequential direction-aware view transitions, a
+  sliding nav indicator, staggered project/chapter lists, springy panels,
+  dialogs and toast, hover/press micro-interactions, and one consistent
+  SVG icon set (24 grid, one stroke width, round caps). Reduced-motion
+  settings are respected; typing never animates.
+- In-app streaming updates: Loomwright checks GitHub Releases, downloads
+  the installer in the background with progress and cancel, verifies its
+  SHA-256 against the release checksums, then offers Restart to update
+  (autosave flushes first). The GitHub releases page remains as fallback.
+  Builds before 1.6.2 cannot stream; their jump to 1.6.2 is one manual
+  download.
 
 ### 1.6.1 (2026-12-30)
 - Bulletproof saving: atomic writes, automatic dated backups (newest ten

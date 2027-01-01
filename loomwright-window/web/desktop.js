@@ -4,7 +4,7 @@
 // desktop build the assets live in the executable and there is no remote
 // server, so this script replaces the two places whose wording describes the
 // browser deployment: the "prepare offline" row and the development Git sync
-// card. Nothing is hidden that the user needs; nothing new is invented.
+// card (now the in-app update card, left untouched). Nothing is hidden that the user needs; nothing new is invented.
 (() => {
   if (window.__LOOMWRIGHT_DESKTOP__) return;
   window.__LOOMWRIGHT_DESKTOP__ = true;
@@ -62,7 +62,8 @@
     text(versionNote, 'This is the version running on this device.');
 
     const card = document.querySelector('.about-git-card');
-    if (!card || card.dataset.desktop === 'updates') return;
+    // The in-app update card (1.6.2+) is the real thing: leave it alone.
+    if (!card || card.id === 'update-card' || card.dataset.desktop === 'updates') return;
     card.dataset.desktop = 'updates';
     card.replaceChildren();
 
