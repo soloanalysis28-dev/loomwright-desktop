@@ -7,6 +7,7 @@ import { smartenInput } from './smart-typography.mjs';
 import { recognizeCharacters, getCharacterRecognitionConfig, SENSITIVITY_THRESHOLDS } from './character-recognition.mjs';
 import { splitDocumentHtml } from './chapter-splitting.mjs';
 import { formatBytes, updateActionsForPhase } from './update.mjs';
+import { countWords as countWordsShared, sectionWords as sectionWordsShared, totalWords as totalWordsShared, wc as wcShared } from './words.mjs';
 import { closeWithMotion, directionFor, icon, initNavIndicator, monitorTransitionFrames, prefersReducedMotion, restoreLiteMotionPreference, staggerChildren, switchViewWithMotion } from './motion.mjs';
 import { attachVeritasReferenceSections, buildVeritasPrompt, buildVeritasStoryGraph, cleanVeritasResponse, findPromptReferencedChapters, getVeritasViewConversation, normalizeVeritasConversation, serializeVeritasViewContext, VERITAS_MAX_LINKED_CHAPTERS } from './veritas-chat.mjs';
 const mammoth=window.mammoth;
@@ -683,7 +684,11 @@ function performTypewriterScroll() {
   }
 }
 
+let lastThemeKey='';
 function applyTheme(){
+  const themeKey=[appSettings.theme,appSettings.palette,appSettings.bgEffect,appSettings.navPosition,appSettings.veritasEnabled,appSettings.veritasSidebarOpen,document.querySelector('.view.active')?.id].join('|');
+  if(themeKey===lastThemeKey)return;
+  lastThemeKey=themeKey;
   let resolved=appSettings.theme;
   if(resolved==='auto')resolved=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
   document.documentElement.setAttribute('data-theme',resolved);document.documentElement.setAttribute('data-palette',appSettings.palette);document.documentElement.setAttribute('data-bg-effect',appSettings.bgEffect||'none');
@@ -816,35 +821,12 @@ function textOf(html){
   d.querySelectorAll('p,div,li,h1,h2,br').forEach(el=>el.insertAdjacentText('afterend','\n'));
   return d.textContent||'';
 }
-function countWords(text, options = {}) {
-  if (!text) return 0;
-  const dashSeparates = options.dashSeparatesWords !== undefined
-    ? options.dashSeparatesWords
-    : (appSettings?.writing?.dashSeparatesWords ?? true);
-
-  if (dashSeparates) {
-    const separated = text.replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D\-]+/gu, ' ');
-    const matches = separated.match(/\S+/g);
-    return matches ? matches.length : 0;
-  } else {
-    const matches = text.match(/\S+/g);
-    return matches ? matches.length : 0;
-  }
-}
-function countWordsFast(text, options = {}) {
-  return countWords(text, options);
-}
-function wc(html, options = {}) {
-  if (!html) return 0;
-  const clean = html.replace(/<[^>]*>/g, ' ');
-  return countWords(clean, options);
-}
-function totalWords(){
-  return state.sections.reduce((n,s)=>{
-    if (s._wc === undefined) s._wc = wc(s.html||'');
-    return n + s._wc;
-  }, 0);
-}
+function wordOptions(options={}){return {dashSeparatesWords:appSettings?.writing?.dashSeparatesWords??true,...options}}
+function countWords(text, options = {}) { return countWordsShared(text, wordOptions(options)); }
+function countWordsFast(text, options = {}) { return countWords(text, options); }
+function wc(html, options = {}) { return wcShared(html, wordOptions(options)); }
+function sectionWords(section){ return sectionWordsShared(section, wordOptions()); }
+function totalWords(){ return totalWordsShared(state.sections, wordOptions()); }
 function totalCharacters(){return detectCharacters().length}
 
 function recountAllSections() {
@@ -874,7 +856,7 @@ function flushWriterSave() {
     const s = state.sections.find(x => String(x.id) === String(state.activeId));
     if (s) {
       s.html = editor.innerHTML;
-      s._wc = countWordsFast(editor.textContent);
+      s._wcHtml=null;s._wc=sectionWords(s);
     }
     writerDirty = false;
   }
@@ -956,8 +938,9 @@ let deferredRenderToken=0;
 function deferViewRender(name,render){
   const token=++deferredRenderToken;
   const run=()=>{if(token===deferredRenderToken)try{render()}catch(err){console.error(`Error opening view "${name}":`,err)}};
-  if(window.requestIdleCallback)requestIdleCallback(run,{timeout:250});
-  else setTimeout(run,30);
+  // Run just after the enter transition starts; requestIdleCallback could
+  // starve for its full timeout on a busy T440 and feel like lag.
+  setTimeout(()=>requestAnimationFrame(run),90);
 }
 function applyView(name){
   if(['write','metrics','characters','web'].includes(name))veritasContextView=name;
@@ -997,7 +980,7 @@ function renderHome(){
   const project=projects.find(p=>p.id===activeProjectId),activeSection=state.sections.find(section=>String(section.id)===String(state.activeId))||state.sections[0],excerpt=textOf(activeSection?.html||'').replace(/\s+/g,' ').trim(),resume=document.getElementById('home-continue-writing');
   document.getElementById('home-project-context').textContent=`${project?.name||'Untitled Project'} · ${projects.length} project${projects.length===1?'':'s'}`;
   document.getElementById('home-resume-section').textContent=activeSection?.title||'No chapters yet';
-  document.getElementById('home-resume-words').textContent=activeSection?`${wc(activeSection.html||'').toLocaleString()} words in this section`:'0 chapters';
+  document.getElementById('home-resume-words').textContent=activeSection?`${sectionWords(activeSection).toLocaleString()} words in this section`:'0 chapters';
   document.getElementById('home-resume-edited').textContent=project?.updatedAt?`Edited ${formatProjectDate(project.updatedAt)}`:'Ready when you are';
   document.getElementById('home-resume-excerpt').textContent=excerpt?`“${excerpt.slice(0,180)}${excerpt.length>180?'…':''}”`:activeSection?'Pick up where you left off and continue shaping the thread that connects it all.':'Add a chapter or import your own manuscript whenever you are ready.';
   if(resume){const label=resume.querySelector('#home-continue-label');if(label)label.textContent=activeSection?'Continue writing':'Open writing desk';resume.onclick=()=>{switchView('write');if(activeSection)openSection(activeSection.id);else showWriteLibrary()}}
@@ -1007,7 +990,7 @@ function renderHome(){
   const webPreview=document.getElementById('home-web-preview'),webNodes=[...detectedCharacters.map(([name])=>name),...(state.webNodes||[]).map(node=>node.label)].slice(0,6);if(webPreview)webPreview.innerHTML=webNodes.length?webNodes.map((label,index)=>`<span class="web-mini-node web-mini-node-${index+1}" title="${escapeHtml(label)}">${escapeHtml(label.slice(0,1).toUpperCase())}</span>`).join(''):'<span class="web-mini-empty">Add a connection in Story Web.</span>';
   const webLiveCount=document.getElementById('home-web-live-count');if(webLiveCount)webLiveCount.textContent=`${(characters+(state.webNodes||[]).length).toLocaleString()} story nodes`;
   const ringValue=document.getElementById('home-finalise-ring-value'),ring=document.querySelector('.bento-progress-ring');if(ringValue)ringValue.textContent=`${pct}%`;if(ring)ring.style.setProperty('--finalise-progress',`${pct}%`);
-  const recentList=document.getElementById('home-recent-sections'),recentSections=[activeSection,...state.sections.filter(section=>section!==activeSection)].filter(Boolean).slice(0,4);if(recentList){recentList.innerHTML=recentSections.map(section=>`<button class="home-recent-item" type="button" data-home-section="${escapeHtml(String(section.id))}"><span class="home-recent-index">${escapeHtml((section.title||'U').trim().slice(0,1).toUpperCase())}</span><span><strong>${escapeHtml(section.title||'Untitled section')}</strong><small>${wc(section.html||'').toLocaleString()} words</small></span><span class="home-recent-arrow">${icon('arrow-right')}</span></button>`).join('');staggerChildren(recentList,recentSections.map(s=>s.id).join(','));recentList.querySelectorAll('[data-home-section]').forEach(button=>button.addEventListener('click',()=>{switchView('write');openSection(button.dataset.homeSection)}))}
+  const recentList=document.getElementById('home-recent-sections'),recentSections=[activeSection,...state.sections.filter(section=>section!==activeSection)].filter(Boolean).slice(0,4);if(recentList){recentList.innerHTML=recentSections.map(section=>`<button class="home-recent-item" type="button" data-home-section="${escapeHtml(String(section.id))}"><span class="home-recent-index">${escapeHtml((section.title||'U').trim().slice(0,1).toUpperCase())}</span><span><strong>${escapeHtml(section.title||'Untitled section')}</strong><small>${sectionWords(section).toLocaleString()} words</small></span><span class="home-recent-arrow">${icon('arrow-right')}</span></button>`).join('');staggerChildren(recentList,recentSections.map(s=>s.id).join(','));recentList.querySelectorAll('[data-home-section]').forEach(button=>button.addEventListener('click',()=>{switchView('write');openSection(button.dataset.homeSection)}))}
 }
 function renderDocumentList(){
   const list=document.getElementById('document-list');
@@ -1091,7 +1074,7 @@ function createBlankDocument(){
 function getChapterMetrics(){
   const names=detectCharacters().map(([name])=>name);
   return state.sections.map(section=>{
-    const text=textOf(section.html||''),words=wc(section.html||''),characterMentions={};
+    const text=textOfFast(section.html||''),words=sectionWords(section),characterMentions={};
     names.forEach(name=>{
       const escaped=name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
       const matches=text.match(new RegExp(`\\b${escaped}\\b`,'gi'));
@@ -2160,7 +2143,7 @@ function setupVeritas(){
     if(!save()){memories.splice(index,0,removed);renderChapterMemory();toast('Could not remove chapter memory from this device.');return}
     renderChapterMemory();renderVeritasConversation();toast('Removed from this chapter’s Veritas memory.');
   });
-  toggle.addEventListener('click',()=>{updateAppSetting('veritasEnabled',!appSettings.veritasEnabled);toggle.setAttribute('aria-checked',String(appSettings.veritasEnabled));toast(appSettings.veritasEnabled?'Veritas enabled in the writing desk.':'Veritas disabled.')});
+  toggle.addEventListener('click',()=>{updateAppSetting('veritasEnabled',!appSettings.veritasEnabled);toggle.setAttribute('aria-checked',String(appSettings.veritasEnabled))});
   const toggleSidebar=()=>{updateAppSetting('veritasSidebarOpen',!appSettings.veritasSidebarOpen);if(appSettings.veritasSidebarOpen)renderVeritasConversation()};
   sidebarToggle.addEventListener('click',toggleSidebar);
   sidebarClose.addEventListener('click',()=>{updateAppSetting('veritasSidebarOpen',false);if(lastLauncher?.isConnected&&!lastLauncher.hidden)lastLauncher.focus();else if(!sidebarToggle.hidden)sidebarToggle.focus()});
