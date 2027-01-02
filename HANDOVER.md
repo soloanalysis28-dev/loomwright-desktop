@@ -2,9 +2,9 @@
 
 **Last refreshed:** 2027-01-02
 **Repository:** `https://github.com/soloanalysis28-dev/loomwright-desktop`
-**Current version:** 1.6.4 (2027-01-02) — published as the public GitHub
-release v1.6.4 (EXE and MSI installers plus SHA-256 checksums), replacing
-1.6.3 (2027-01-01) as latest. 1.6.1 (2026-12-30) was a CI-artifact test
+**Current version:** 1.6.5 (2027-01-02) — published as the public GitHub
+release v1.6.5 (EXE and MSI installers plus SHA-256 checksums), replacing
+1.6.4 (2027-01-02) as latest. 1.6.1 (2026-12-30) was a CI-artifact test
 build only, never released.
 
 ## What the app is
@@ -18,7 +18,9 @@ the loopback server on `127.0.0.1:47832`.
 
 ## Current state
 
-- `main` carries 1.6.4: one-row top bar on a single grid (brand left, nav
+- `main` carries 1.6.5: fast update button (shared GitHub connection,
+  8s check timeout, 5-minute check cache, background check with spinner,
+  download reuses the checked release), on top of the 1.6.4 one-row top bar on a single grid (brand left, nav
   centre with sliding pill indicator, status/word count right; narrow
   windows drop word count, pill, then wordmark), on top of the 1.6.3
   home-lag fix (cached character scan, deferred
@@ -27,8 +29,8 @@ the loopback server on `127.0.0.1:47832`.
   data-safety pass and Veritas Ollama
   auto-start, plus console-quality motion/iconography (`web/motion.css`,
   `web/motion.mjs`) and in-app streaming updates (`src/update.rs`,
-  `web/update.mjs`). Display version 1.6.4, Windows file version 1.6.4.0,
-  MSI database version 1.12.40000 (patch × 10000 + revision × 1000).
+  `web/update.mjs`). Display version 1.6.5, Windows file version 1.6.5.0,
+  MSI database version 1.12.50000 (patch × 10000 + revision × 1000).
   Tag/workflow validation accepts three to six numeric parts.
 - In-app updates: the loopback server checks the public GitHub Releases
   API (no token in the app), streams the EXE installer to

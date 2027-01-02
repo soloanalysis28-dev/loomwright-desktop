@@ -14,7 +14,7 @@ window.pdfjsLib=pdfjsLib;
 pdfjsLib.GlobalWorkerOptions.workerSrc=new URL('./vendor/pdfjs/build/pdf.worker.min.mjs',import.meta.url).href;
 const PDF_CMAP_URL=new URL('./vendor/pdfjs/cmaps/',import.meta.url).href;
 const PDF_STANDARD_FONT_URL=new URL('./vendor/pdfjs/standard_fonts/',import.meta.url).href;
-const APP_VERSION='1.6.4';
+const APP_VERSION='1.6.5';
 const VERITAS_EDITION=new URLSearchParams(window.location.search).get('edition')==='veritas';
 const VERITAS_EDITION_KEY='loomwright_veritas_edition_v1';
 if(VERITAS_EDITION)document.documentElement.classList.add('veritas-edition');
@@ -253,14 +253,14 @@ async function checkAppStatusWarning(){
 let deferredInstallPrompt=null;
 function setOfflineAppStatus(message){const el=document.getElementById('offline-app-status');if(el)el.textContent=message}
 function renderAppVersion(){const el=document.getElementById('app-version-settings');if(el)el.textContent=`v${APP_VERSION}`}
-let updatePollTimer=null;
+let updatePollTimer=null,lastUpdatePhase='idle',lastUpdateLatest=null;
 function renderUpdateStatus(data){
   const status=document.getElementById('update-status');if(!status||!data)return;
   const check=document.getElementById('update-check-button'),download=document.getElementById('update-download-button'),
     cancel=document.getElementById('update-cancel-button'),install=document.getElementById('update-install-button'),
     progress=document.getElementById('update-progress'),fill=document.getElementById('update-progress-fill'),
     badge=document.getElementById('update-badge');
-  const phase=data.phase||'idle',busy=['checking','downloading','verifying'].includes(phase);
+  const phase=data.phase||'idle';lastUpdatePhase=phase;if(data.latest)lastUpdateLatest=data.latest;const busy=['checking','downloading','verifying'].includes(phase);
   const messages={
     idle:'Not checked yet this session.',
     checking:'Checking GitHub for a newer version…',
@@ -286,26 +286,31 @@ function renderUpdateStatus(data){
   clearTimeout(updatePollTimer);
   if(busy)updatePollTimer=setTimeout(refreshUpdateStatus,600);
 }
-async function updateRequest(path,method='GET'){
-  const response=await fetch(new URL(path,import.meta.url),{method,cache:'no-store',headers:{'X-Loomwright':'1'}});
+async function updateRequest(path,method='GET',body=null){
+  const response=await fetch(new URL(path,import.meta.url),{method,cache:'no-store',headers:{'X-Loomwright':'1',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
   const data=await response.json().catch(()=>({}));
   if(!response.ok)throw new Error(data.error||'The update service could not finish that step.');
   return data;
 }
 async function refreshUpdateStatus(){try{renderUpdateStatus(await updateRequest('./api/update/status'))}catch(_){/* browser preview: no desktop service */}}
 async function checkForUpdates(silent=false){
+  // Instant feedback first, network second. A fresh cached result on the
+  // server answers at once; "Check again"/"Try again" force a fresh call.
+  const force=['up-to-date','error'].includes(lastUpdatePhase);
   renderUpdateStatus({phase:'checking',current:APP_VERSION});
-  try{renderUpdateStatus(await updateRequest('./api/update/check','POST'))}
+  try{renderUpdateStatus(await updateRequest('./api/update/check','POST',{force,silent}))}
   catch(error){if(!silent)renderUpdateStatus({phase:'error',current:APP_VERSION,error:'Could not check for updates from here. The GitHub link below still works.'});else renderUpdateStatus({phase:'idle',current:APP_VERSION})}
 }
 function setupUpdates(){
   document.getElementById('update-check-button')?.addEventListener('click',()=>checkForUpdates());
   document.getElementById('update-download-button')?.addEventListener('click',async()=>{
+    renderUpdateStatus({phase:'downloading',current:APP_VERSION,latest:lastUpdateLatest,percent:0,downloaded:0,installerSize:0});
     try{renderUpdateStatus(await updateRequest('./api/update/download','POST'))}
     catch(error){renderUpdateStatus({phase:'error',current:APP_VERSION,error:error.message})}
   });
   document.getElementById('update-cancel-button')?.addEventListener('click',async()=>{
-    try{renderUpdateStatus(await updateRequest('./api/update/cancel','POST'));setTimeout(refreshUpdateStatus,700)}catch(_){}
+    renderUpdateStatus({phase:'available',current:APP_VERSION,latest:lastUpdateLatest,error:'Download cancelled. Nothing was installed.'});
+    try{renderUpdateStatus(await updateRequest('./api/update/cancel','POST'));setTimeout(refreshUpdateStatus,400)}catch(_){}
   });
   document.getElementById('update-install-button')?.addEventListener('click',async()=>{
     flushWriterSave();save();
