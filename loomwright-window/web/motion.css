@@ -20,16 +20,16 @@
 .settings-pane:not([hidden]){animation:motion-pane-in var(--motion-panel) var(--ease-console) both}
 @keyframes motion-pane-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 
-/* ---- Sliding nav indicator ---- */
-.app-nav{position:sticky}
+/* ---- Sliding nav indicator: a pill that glides behind the active tab ---- */
 body.nav-side-mounted .app-nav{position:fixed}
 .nav-indicator{
-  position:absolute;left:0;bottom:0;width:100px;height:3px;border-radius:3px;
-  background:var(--accent);opacity:0;pointer-events:none;transform-origin:left center;
-  box-shadow:0 0 10px color-mix(in srgb,var(--accent) 55%,transparent);
+  position:absolute;left:0;top:50%;width:100px;height:36px;margin-top:-18px;border-radius:10px;
+  background:color-mix(in srgb,var(--accent) 15%,transparent);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 28%,transparent);
+  opacity:0;pointer-events:none;transform-origin:left center;
 }
 .nav-indicator-ready{transition:transform var(--motion-view) var(--ease-spring),opacity var(--motion-micro) ease}
-.nav-indicator-side{bottom:auto;top:0;width:3px;height:100px;transform-origin:center top}
+.nav-indicator-side{top:0;margin-top:0;width:3px;height:100px;border-radius:3px;background:var(--accent);box-shadow:0 0 10px color-mix(in srgb,var(--accent) 55%,transparent);transform-origin:center top}
 .tab{position:relative;transition:color var(--motion-micro) ease,background var(--motion-micro) ease,transform var(--motion-micro) var(--ease-console)}
 .tab:hover{transform:translateY(-1px)}
 .tab:active{transform:translateY(0) scale(.97)}
@@ -133,9 +133,9 @@ button svg[viewBox="0 0 24 24"],label svg[viewBox="0 0 24 24"],.tile-arrow svg,.
 /* ---- Cheaper paint on modest hardware ----
    Backdrop blur over moving content is the priciest effect on integrated
    graphics; keep it subtle normally, drop it in lite mode. */
-.app-nav{backdrop-filter:blur(8px) saturate(140%);-webkit-backdrop-filter:blur(8px) saturate(140%)}
+.app-header{backdrop-filter:blur(8px) saturate(140%);-webkit-backdrop-filter:blur(8px) saturate(140%)}
 body.nav-side-mounted .app-nav{backdrop-filter:blur(10px) saturate(150%);-webkit-backdrop-filter:blur(10px) saturate(150%)}
-body.motion-lite .app-nav,body.motion-lite .nav-meta .status-pill,
+body.motion-lite .app-header,body.motion-lite .app-nav,
 body.motion-lite .confirm-backdrop,body.motion-lite .character-sheet-backdrop,
 body.motion-lite .veritas-backdrop{backdrop-filter:none;-webkit-backdrop-filter:none}
 body.motion-lite .bg-clouds .cloud{filter:none}

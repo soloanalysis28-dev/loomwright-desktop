@@ -1,10 +1,10 @@
 # Loomwright Desktop — Handover
 
-**Last refreshed:** 2027-01-01
+**Last refreshed:** 2027-01-02
 **Repository:** `https://github.com/soloanalysis28-dev/loomwright-desktop`
-**Current version:** 1.6.3 (2027-01-01) — published as the public GitHub
-release v1.6.3 (EXE and MSI installers plus SHA-256 checksums), replacing
-1.6.0.9 (2026-11-27) as latest. 1.6.1 (2026-12-30) was a CI-artifact test
+**Current version:** 1.6.4 (2027-01-02) — published as the public GitHub
+release v1.6.4 (EXE and MSI installers plus SHA-256 checksums), replacing
+1.6.3 (2027-01-01) as latest. 1.6.1 (2026-12-30) was a CI-artifact test
 build only, never released.
 
 ## What the app is
@@ -18,14 +18,17 @@ the loopback server on `127.0.0.1:47832`.
 
 ## Current state
 
-- `main` carries 1.6.3: home-lag fix (cached character scan, deferred
+- `main` carries 1.6.4: one-row top bar on a single grid (brand left, nav
+  centre with sliding pill indicator, status/word count right; narrow
+  windows drop word count, pill, then wordmark), on top of the 1.6.3
+  home-lag fix (cached character scan, deferred
   heavy renders, lite-motion quality scaling) and one-action-at-a-time
   update buttons, on top of 1.6.2 motion/streaming updates, the 1.6.1
   data-safety pass and Veritas Ollama
   auto-start, plus console-quality motion/iconography (`web/motion.css`,
   `web/motion.mjs`) and in-app streaming updates (`src/update.rs`,
-  `web/update.mjs`). Display version 1.6.3, Windows file version 1.6.3.0,
-  MSI database version 1.12.20000 (patch × 10000 + revision × 1000).
+  `web/update.mjs`). Display version 1.6.4, Windows file version 1.6.4.0,
+  MSI database version 1.12.40000 (patch × 10000 + revision × 1000).
   Tag/workflow validation accepts three to six numeric parts.
 - In-app updates: the loopback server checks the public GitHub Releases
   API (no token in the app), streams the EXE installer to

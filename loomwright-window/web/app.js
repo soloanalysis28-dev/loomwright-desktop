@@ -14,7 +14,7 @@ window.pdfjsLib=pdfjsLib;
 pdfjsLib.GlobalWorkerOptions.workerSrc=new URL('./vendor/pdfjs/build/pdf.worker.min.mjs',import.meta.url).href;
 const PDF_CMAP_URL=new URL('./vendor/pdfjs/cmaps/',import.meta.url).href;
 const PDF_STANDARD_FONT_URL=new URL('./vendor/pdfjs/standard_fonts/',import.meta.url).href;
-const APP_VERSION='1.6.3';
+const APP_VERSION='1.6.4';
 const VERITAS_EDITION=new URLSearchParams(window.location.search).get('edition')==='veritas';
 const VERITAS_EDITION_KEY='loomwright_veritas_edition_v1';
 if(VERITAS_EDITION)document.documentElement.classList.add('veritas-edition');
