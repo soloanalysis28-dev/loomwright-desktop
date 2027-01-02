@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <?ifndef Version?>
-    <?define Version = "1.12.30000"?>
+    <?define Version = "1.12.40000"?>
   <?endif?>
   <?ifndef DisplayVersion?>
-    <?define DisplayVersion = "1.6.3"?>
+    <?define DisplayVersion = "1.6.4"?>
   <?endif?>
 
   <Product Id="*"
