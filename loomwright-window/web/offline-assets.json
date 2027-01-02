@@ -51,6 +51,7 @@
   "./sw.js",
   "./theme-bootstrap.js",
   "./update.mjs",
+  "./words.mjs",
   "./vendor/dompurify/purify.es.mjs",
   "./vendor/dompurify/purify.min.js",
   "./vendor/fflate/browser.js",

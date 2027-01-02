@@ -291,6 +291,15 @@ cut mid-save leaves either the old or the new complete file.
   per click, gives GitHub 8 seconds (was 30), and reuses a fresh check
   result for five minutes so the first click answers immediately. Download
   no longer re-asks GitHub before starting, so progress moves straight away.
+- Top bar never clips: nav fits the 1180px shell at every window width
+  (tightens, then drops the pill, then icon-only with tooltips). Verified
+  rendered at 800/1024/1280/1440/1920 in both themes before publishing.
+- Tab transitions snappier (shorter exit/enter/stagger, renders scheduled
+  right after the transition starts instead of idle-starved).
+- Word count agrees everywhere: top bar, Home and Metrics share one
+  counting source; entities like &nbsp; are not words.
+- Veritas toggle: no toast pill, and Ask Veritas buttons appear/disappear
+  live with the toggle.
 
 ### 1.6.4 (2027-01-02)
 

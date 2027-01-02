@@ -16,6 +16,15 @@ export, and Veritas, an Ollama-powered companion with chapter-level and
 project-wide continuity memory. No telemetry; the only network service is
 the loopback server on `127.0.0.1:47832`.
 
+## Standing rules (Halo, 2027-01-02)
+
+- Before pushing any update, verify the interface/GUI works as prescribed:
+  rendered checks at multiple window widths (including ~1100-1300px),
+  both themes, no clipped labels, no overlap, transitions checked.
+  1.6.4's top bar shipped without screenshots and clipped on Halo's
+  screen — do not ship GUI changes unverified again.
+- Do not change anything unless asked. Fix only the named scope.
+
 ## Current state
 
 - `main` carries 1.6.5: fast update button (shared GitHub connection,
