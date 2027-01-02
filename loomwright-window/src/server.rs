@@ -661,7 +661,11 @@ fn route(
             json_response("200 OK", shared.update.lock().unwrap().to_json())
         }
         ("POST", "/api/update/check") => {
-            update::check(&shared.update);
+            let flags = serde_json::from_slice::<serde_json::Value>(body).unwrap_or_default();
+            let flag = |name: &str| {
+                flags.get(name).and_then(|v| v.as_bool()).unwrap_or(false)
+            };
+            update::check(&shared.update, flag("force"), flag("silent"));
             json_response("200 OK", shared.update.lock().unwrap().to_json())
         }
         ("POST", "/api/update/download") => {

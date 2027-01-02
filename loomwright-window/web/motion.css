@@ -143,3 +143,8 @@ body.motion-lite .bg-snow{display:none}
 body.motion-lite .nav-indicator,body.motion-lite .tab.has-update::after{box-shadow:none}
 body.motion-lite .home-bento-card:hover,body.motion-lite .home-ai-row:hover,
 body.motion-lite .project-card:hover{transform:none}
+
+/* Update check feedback: visible spinner the moment the button is clicked. */
+@keyframes motion-update-spin{to{transform:rotate(360deg)}}
+.about-git-status.is-running::before{content:'';display:inline-block;width:11px;height:11px;margin-right:7px;border-radius:50%;border:2px solid color-mix(in srgb,var(--accent2) 30%,transparent);border-top-color:var(--accent2);vertical-align:-2px;animation:motion-update-spin .7s linear infinite}
+@media (prefers-reduced-motion:reduce){.about-git-status.is-running::before{animation:none}}

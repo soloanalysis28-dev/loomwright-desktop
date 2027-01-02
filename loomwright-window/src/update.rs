@@ -16,12 +16,24 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 const RELEASES_API: &str =
     "https://api.github.com/repos/soloanalysis28-dev/loomwright-desktop/releases/latest";
 pub const RELEASES_PAGE: &str =
     "https://github.com/soloanalysis28-dev/loomwright-desktop/releases";
+
+/// A check must never leave the button hanging: GitHub gets 8 seconds,
+/// then a plain error and the fallback link. (Was 30s, fresh TLS each time.)
+pub const CHECK_TIMEOUT: Duration = Duration::from_secs(8);
+/// A check result is reused for 5 minutes, so the silent startup check
+/// makes the first manual click answer at once. "Check again" forces fresh.
+pub const CHECK_CACHE_TTL: Duration = Duration::from_secs(300);
+
+pub fn cache_is_fresh(checked_at: Option<Instant>, now: Instant) -> bool {
+    checked_at.is_some_and(|at| now.duration_since(at) < CHECK_CACHE_TTL)
+}
 
 pub fn current_version() -> &'static str {
     option_env!("LOOMWRIGHT_DISPLAY_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
@@ -173,6 +185,8 @@ pub struct UpdateState {
     pub error: Option<String>,
     pub installer: Option<PathBuf>,
     pub cancel: Arc<AtomicBool>,
+    pub cached_release: Option<Release>,
+    pub checked_at: Option<Instant>,
 }
 
 impl Default for UpdateState {
@@ -186,6 +200,8 @@ impl Default for UpdateState {
             error: None,
             installer: None,
             cancel: Arc::new(AtomicBool::new(false)),
+            cached_release: None,
+            checked_at: None,
         }
     }
 }
@@ -215,17 +231,29 @@ impl UpdateState {
 
 pub type SharedUpdate = Arc<Mutex<UpdateState>>;
 
-fn client() -> Result<reqwest::blocking::Client, String> {
-    reqwest::blocking::Client::builder()
-        .user_agent(format!("Loomwright/{}", current_version()))
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|error| format!("Could not start the update check: {error}"))
+/// One shared client for every update request, so the connection and TLS
+/// session to GitHub are reused instead of rebuilt on every click
+/// (native-tls client construction also reloads the Windows cert store).
+fn client() -> Result<&'static reqwest::blocking::Client, String> {
+    static CLIENT: OnceLock<Result<reqwest::blocking::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::blocking::Client::builder()
+                .user_agent(format!("Loomwright/{}", current_version()))
+                .connect_timeout(Duration::from_secs(5))
+                .timeout(Duration::from_secs(30))
+                .pool_idle_timeout(Duration::from_secs(120))
+                .build()
+                .map_err(|error| format!("Could not start the update check: {error}"))
+        })
+        .as_ref()
+        .map_err(|error| error.clone())
 }
 
 fn fetch_latest() -> Result<Release, String> {
     let response = client()?
         .get(RELEASES_API)
+        .timeout(CHECK_TIMEOUT)
         .header("Accept", "application/vnd.github+json")
         .send()
         .map_err(|_| {
@@ -249,36 +277,53 @@ fn fetch_latest() -> Result<Release, String> {
     parse_release(&value)
 }
 
-/// Check only; never downloads. Safe to call silently at startup.
-pub fn check(state: &SharedUpdate) {
+fn apply_release(guard: &mut UpdateState, release: Release) {
+    guard.latest = Some(release.version.clone());
+    guard.notes_url = Some(release.notes_url.clone());
+    guard.installer_size = release.installer_size;
+    guard.phase = if compare_versions(&release.version, current_version()) == Ordering::Greater {
+        "available".into()
+    } else {
+        "up-to-date".into()
+    };
+    guard.cached_release = Some(release);
+    guard.checked_at = Some(Instant::now());
+    guard.error = None;
+}
+
+/// Check only; never downloads. Returns at once: a fresh cached result
+/// answers immediately, otherwise the GitHub call runs in the background
+/// and the page polls /api/update/status. Safe to call silently at startup.
+pub fn check(state: &SharedUpdate, force: bool, silent: bool) {
     {
         let mut guard = state.lock().unwrap();
-        if guard.phase == "downloading" || guard.phase == "verifying" {
+        if ["downloading", "verifying", "checking"].contains(&guard.phase.as_str()) {
             return;
+        }
+        if !force && cache_is_fresh(guard.checked_at, Instant::now()) {
+            if let Some(release) = guard.cached_release.clone() {
+                let checked_at = guard.checked_at;
+                apply_release(&mut guard, release);
+                guard.checked_at = checked_at; // reuse does not extend the cache
+                return;
+            }
         }
         guard.phase = "checking".into();
         guard.error = None;
     }
-    match fetch_latest() {
-        Ok(release) => {
-            let mut guard = state.lock().unwrap();
-            guard.latest = Some(release.version.clone());
-            guard.notes_url = Some(release.notes_url);
-            guard.installer_size = release.installer_size;
-            guard.phase = if compare_versions(&release.version, current_version())
-                == Ordering::Greater
-            {
-                "available".into()
-            } else {
-                "up-to-date".into()
-            };
-        }
+    let state = state.clone();
+    std::thread::spawn(move || match fetch_latest() {
+        Ok(release) => apply_release(&mut state.lock().unwrap(), release),
         Err(error) => {
             let mut guard = state.lock().unwrap();
-            guard.phase = "error".into();
-            guard.error = Some(error);
+            if silent && guard.cached_release.is_none() {
+                guard.phase = "idle".into(); // startup check stays quiet
+            } else {
+                guard.phase = "error".into();
+                guard.error = Some(error);
+            }
         }
-    }
+    });
 }
 
 fn clean_old_downloads(dir: &Path) {
@@ -314,9 +359,16 @@ pub fn start_download(state: SharedUpdate, data_dir: PathBuf) {
         guard.cancel.store(false, AtomicOrdering::SeqCst);
     }
     std::thread::spawn(move || {
-        let release = match fetch_latest() {
-            Ok(release) => release,
-            Err(error) => return set_error(&state, error),
+        // Reuse the release the check already found; re-asking GitHub here
+        // left the progress bar sitting at 0% for seconds. The checksum
+        // verification below still guards what gets installed.
+        let cached = state.lock().unwrap().cached_release.clone();
+        let release = match cached {
+            Some(release) => release,
+            None => match fetch_latest() {
+                Ok(release) => release,
+                Err(error) => return set_error(&state, error),
+            },
         };
         if compare_versions(&release.version, current_version()) != Ordering::Greater {
             let mut guard = state.lock().unwrap();
@@ -500,6 +552,42 @@ mod tests {
         let mut draft = value.clone();
         draft["draft"] = serde_json::json!(true);
         assert!(parse_release(&draft).is_err());
+    }
+
+    #[test]
+    fn check_cache_is_fresh_only_inside_the_ttl() {
+        let now = Instant::now();
+        assert!(!cache_is_fresh(None, now));
+        assert!(cache_is_fresh(Some(now), now));
+        assert!(cache_is_fresh(
+            Some(now - CHECK_CACHE_TTL + Duration::from_secs(1)),
+            now
+        ));
+        assert!(!cache_is_fresh(Some(now - CHECK_CACHE_TTL), now));
+        assert!(CHECK_TIMEOUT <= Duration::from_secs(8));
+    }
+
+    #[test]
+    fn fresh_cached_check_answers_without_the_network() {
+        let state: SharedUpdate = Arc::new(Mutex::new(UpdateState::default()));
+        {
+            let mut guard = state.lock().unwrap();
+            guard.cached_release = Some(Release {
+                version: "99.0.0".into(),
+                notes_url: RELEASES_PAGE.into(),
+                installer_name: "Loomwright-Setup-99.0.0.exe".into(),
+                installer_url: "https://github.com/example.exe".into(),
+                installer_size: 1,
+                checksums_url: "https://github.com/checksums.txt".into(),
+            });
+            guard.checked_at = Some(Instant::now());
+        }
+        let started = Instant::now();
+        check(&state, false, false);
+        assert!(started.elapsed() < Duration::from_millis(500));
+        let guard = state.lock().unwrap();
+        assert_eq!(guard.phase, "available");
+        assert_eq!(guard.latest.as_deref(), Some("99.0.0"));
     }
 
     #[test]
